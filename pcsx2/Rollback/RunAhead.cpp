@@ -4,6 +4,7 @@
 #include "Rollback/RunAhead.h"
 #include "SIO/Memcard/MemoryCardFile.h"
 #include "Rollback/BootShortcut.h"
+#include "Rollback/Challenges.h"
 #include "Rollback/LatencyTest.h"
 #include "Rollback/Netplay.h"
 #include "Rollback/Rollback.h"
@@ -141,7 +142,7 @@ bool RunAhead::IsActive()
 	Init();
 	// Netplay drives run-ahead itself; the self-test and the latency measurement need plain frames.
 	if (s_frames == 0 || Netplay::IsActive() || BootShortcut::IsActive() || RollbackTest::IsBusy() ||
-		LatencyTest::IsActive())
+		LatencyTest::IsActive() || Challenges::OwnsInput())
 	{
 		return false;
 	}

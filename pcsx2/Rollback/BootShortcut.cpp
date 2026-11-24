@@ -227,6 +227,16 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 				step.text = token.substr(10);
 			step.kind = StepKind::Challenge;
 		}
+		else if (token.starts_with("log32:"))
+		{
+			// Research: logs the 32-bit value at ADDR (hex).
+			const std::optional<u32> addr = StringUtil::FromChars<u32>(token.substr(6), 16);
+			if (!addr)
+				return fail("bad log32");
+			step.kind = StepKind::Log;
+			step.addr = *addr;
+			step.size = 1; // direct, no pointer
+		}
 		else if (token.starts_with("logp:"))
 		{
 			// Research: logs the 32-bit value at *(u32*)PTR + OFF (hex), e.g. a field of the fighter.
@@ -522,8 +532,8 @@ void BootShortcut::OnInputPolled()
 		}
 		if (step.kind == StepKind::Log)
 		{
-			const u32 base = memRead32(step.addr);
-			const u32 value = base ? memRead32(base + step.value) : 0;
+			const u32 base = (step.size == 1) ? step.addr : memRead32(step.addr);
+			const u32 value = (step.size == 1) ? memRead32(step.addr) : (base ? memRead32(base + step.value) : 0);
 			Console.WriteLn(fmt::format("BOOT LOG frame {}: [{:08x}]+{:x} = {} ({:#x})", s_frame, step.addr, step.value, value, value));
 			s_step++;
 			continue;

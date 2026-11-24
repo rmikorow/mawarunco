@@ -3,6 +3,8 @@
 
 #include "Rollback/Challenges.h"
 #include "Rollback/BootShortcut.h"
+#include "Rollback/Rollback.h"
+#include "SIO/Pad/PadTypes.h"
 
 #include "Config.h"
 #include "GS/GS.h"
@@ -49,10 +51,13 @@ namespace Challenges
 
 	// Character select grid: the cursor starts on Saber (top row, column 3); column 4 of the top row is
 	// "random" and skipped by the cursor.
-	static const std::vector<Character> s_characters = {
-		{"Bazett", 0, 0}, {"Rider", 0, 1}, {"Berserker", 0, 2}, {"Saber", 0, 3}, {"Archer", 0, 5}, {"Caster", 0, 6},
-		{"Gilgamesh", 0, 7}, {"Luviagelita", 0, 8}, {"Saber Alter", 1, 0}, {"Sakura", 1, 1}, {"Lancer", 1, 2},
-		{"Shirou", 1, 3}, {"Kuzuki", 1, 4}, {"Rin", 1, 5}, {"Assassin", 1, 6}, {"Kirei", 1, 7}, {"Leysritt", 1, 8}};
+	static const std::vector<Character> s_characters = {{"Saber", 0, 3, 1}, {"Archer", 0, 5, 2}, {"Lancer", 1, 2, 3},
+		{"Rider", 0, 1, 4}, {"Berserker", 0, 2, 5}, {"Caster", 0, 6, 6}, {"Assassin", 1, 6, 7}, {"Gilgamesh", 0, 7, 8},
+		{"Shirou", 1, 3, 9}, {"Rin", 1, 5, 10}, {"Sakura", 1, 1, 11}, {"Kirei", 1, 7, 12}, {"Luviagelita", 0, 8, 13},
+		{"Saber Alter", 1, 0, 16}, {"Bazett", 0, 0, 17}, {"Leysritt", 1, 8, 18}, {"Kuzuki", 1, 4, 19}};
+
+	static constexpr u32 SCENE = 0x51d898;          // 14 = mission select screen, 12 = mission
+	static constexpr u32 CHARACTER = 0x51d8ec;      // character number on the mission select screen
 
 	static constexpr struct
 	{
@@ -75,6 +80,21 @@ namespace Challenges
 	static bool s_pending_set = false;
 	static Challenge s_pending;
 	static bool s_installed = false; // the routine and steps are in the game (this boot)
+
+	// Challenge mode (all guarded by s_mutex).
+	static bool s_mode = false;
+	static std::vector<Challenge> s_all;
+	static std::string s_start_name;     // shown first, once
+	static std::string s_start_character;
+	static u32 s_list_character = 0;     // game character number s_list belongs to, 0 = none
+	static std::vector<size_t> s_list;   // indices into s_all for the current character
+	static size_t s_cursor = 0;
+	static bool s_on_select = false;     // mission select screen seen in the last poll
+
+	// Input state (CPU thread only).
+	static bool s_injecting = false;
+	static u16 s_prev_pressed = 0;
+	static int s_sequence = -1; // frame of the start sequence (up, wait, circle), -1 = none
 
 	static u32 ReadEE32(u32 addr)
 	{
@@ -275,12 +295,12 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 	return result;
 }
 
-std::string Challenges::BootScript(const Challenge& challenge)
+std::string Challenges::BootScript(const std::string& character)
 {
 	const Character* chr = nullptr;
 	for (const Character& c : s_characters)
 	{
-		if (challenge.character == c.name)
+		if (character == c.name)
 			chr = &c;
 	}
 	if (!chr)
@@ -294,9 +314,144 @@ std::string Challenges::BootScript(const Challenge& challenge)
 		presses--; // the cursor skips "random" (top row, column 4)
 	for (int i = 0; i < std::abs(presses); i++)
 		s += (presses > 0) ? " RIGHT w40" : " LEFT w40";
-	// Character, colour, then "Combination 1" is one entry above the cursor for every character.
-	s += " CIRCLE w100 CIRCLE w400 UP w60 challenge CIRCLE w700 CIRCLE w60";
+	// Character and colour: the mission select screen, where challenge mode takes over.
+	s += " CIRCLE w100 CIRCLE w400";
 	return s;
+}
+
+void Challenges::SetMode(std::vector<Challenge> all, const Challenge& start)
+{
+	std::unique_lock lock(s_mutex);
+	s_all = std::move(all);
+	s_start_name = start.name;
+	s_start_character = start.character;
+	s_list_character = 0;
+	s_list.clear();
+	s_cursor = 0;
+	s_mode = true;
+	s_pending_set = false;
+	s_installed = false;
+}
+
+void Challenges::ClearMode()
+{
+	std::unique_lock lock(s_mutex);
+	s_mode = false;
+	s_all.clear();
+	s_list.clear();
+	s_on_select = false;
+}
+
+bool Challenges::OwnsInput()
+{
+	return s_injecting;
+}
+
+void Challenges::OnInputPolled()
+{
+	bool mode;
+	{
+		std::unique_lock lock(s_mutex);
+		mode = s_mode;
+	}
+	const bool on_select = mode && memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 14;
+	if (!on_select && s_sequence < 0)
+	{
+		{
+			std::unique_lock lock(s_mutex);
+			s_on_select = false;
+		}
+		if (s_injecting)
+		{
+			Rollback::EndInputInjection();
+			s_injecting = false;
+		}
+		return;
+	}
+	if (!s_injecting)
+	{
+		Error error;
+		if (!Rollback::BeginInputInjection(&error, false))
+			return;
+		s_injecting = true;
+		s_prev_pressed = 0xffff; // ignore buttons held while the screen appears
+	}
+
+	// The start sequence: the game's list never moved, so "Combination 1" is one entry up.
+	if (s_sequence >= 0)
+	{
+		Rollback::PadInput in{};
+		if (s_sequence < 4)
+			in.buttons = static_cast<u16>(~(1u << 12)); // UP
+		else if (s_sequence >= 34 && s_sequence < 38)
+			in.buttons = static_cast<u16>(~(1u << 5)); // CIRCLE
+		Rollback::SetInput(0, in);
+		Rollback::SetInput(1, Rollback::PadInput{});
+		if (++s_sequence >= 40)
+			s_sequence = -1;
+		return;
+	}
+
+	// Challenges of the character on screen.
+	const u32 chr_id = memRead32(CHARACTER);
+	std::optional<Challenge> chosen;
+	bool up = false, down = false, start = false;
+	const Rollback::PadInput real = Rollback::CaptureLocalInput(0);
+	const u16 pressed = static_cast<u16>(~real.buttons);
+	const u16 edge = static_cast<u16>(pressed & ~s_prev_pressed);
+	s_prev_pressed = pressed;
+	up = (edge & (1u << 12)) != 0;
+	down = (edge & (1u << 14)) != 0;
+	start = (edge & (1u << 5)) != 0;
+	{
+		std::unique_lock lock(s_mutex);
+		s_on_select = true;
+		if (chr_id != s_list_character)
+		{
+			s_list_character = chr_id;
+			s_list.clear();
+			s_cursor = 0;
+			std::string name;
+			for (const Character& c : s_characters)
+			{
+				if (c.id == chr_id)
+					name = c.name;
+			}
+			for (size_t i = 0; i < s_all.size(); i++)
+			{
+				if (s_all[i].character == name)
+				{
+					if (name == s_start_character && s_all[i].name == s_start_name)
+						s_cursor = s_list.size();
+					s_list.push_back(i);
+				}
+			}
+			s_start_name.clear();
+		}
+		const size_t n = s_list.size();
+		if (n > 0)
+		{
+			if (up)
+				s_cursor = (s_cursor + n - 1) % n;
+			if (down)
+				s_cursor = (s_cursor + 1) % n;
+			if (start)
+				chosen = s_all[s_list[s_cursor]];
+		}
+	}
+	if (chosen.has_value())
+	{
+		SetPending(*chosen);
+		if (Install())
+			s_sequence = 0;
+	}
+
+	// The game sees everything except the list controls (and no character change with left/right).
+	Rollback::PadInput filtered = real;
+	filtered.buttons |= static_cast<u16>((1u << 12) | (1u << 13) | (1u << 14) | (1u << 15) | (1u << 5));
+	filtered.lx = filtered.ly = Pad::ANALOG_NEUTRAL_POSITION;
+	Rollback::SetInput(0, filtered);
+	Rollback::SetInput(1, Rollback::PadInput{});
 }
 
 void Challenges::SetPending(const Challenge& challenge)
@@ -354,6 +509,13 @@ bool Challenges::Install()
 void Challenges::OnShutdown()
 {
 	ClearPending();
+	ClearMode();
+	if (s_injecting)
+	{
+		Rollback::EndInputInjection();
+		s_injecting = false;
+	}
+	s_sequence = -1;
 }
 
 // ---- Combo bar ----
@@ -393,27 +555,159 @@ namespace Challenges
 	}
 } // namespace Challenges
 
+namespace Challenges
+{
+	/// Draws a combo (steps as icons) from x, vertically centred on cy; returns the x after it.
+	static float DrawCombo(ImDrawList* dl, float x, float cy, float cell, const std::vector<Step>& steps, u32 progress, bool all_dim)
+	{
+		ImFont* kanji = ImGuiManager::GetChallengeFont();
+		static constexpr ImU32 tile = IM_COL32(110, 110, 118, 255);
+		static constexpr ImU32 arrow = IM_COL32(190, 150, 255, 255);
+		const float gap = cell * 0.12f;
+		for (size_t i = 0; i < steps.size(); i++)
+		{
+			Notation n;
+			if (!ParseInput(steps[i].input, &n))
+				continue;
+			const bool dim = all_dim || i < progress;
+			if (i > 0)
+			{
+				const float s = cell * 0.30f, cx = x + cell * 0.18f;
+				dl->AddTriangleFilled(ImVec2(cx - s * 0.5f, cy - s), ImVec2(cx + s * 0.5f, cy), ImVec2(cx - s * 0.5f, cy + s), Dim(tile, dim));
+				x += cell * 0.45f;
+			}
+			if (n.jump)
+			{
+				dl->AddRectFilled(ImVec2(x, cy - cell * 0.42f), ImVec2(x + cell * 0.7f, cy + cell * 0.42f), Dim(tile, dim), cell * 0.12f);
+				DrawArrow(dl, ImVec2(x + cell * 0.35f, cy), cell * 0.62f, '8', Dim(IM_COL32(255, 210, 90, 255), dim));
+				x += cell * 0.7f + gap;
+			}
+			for (const char d : n.directions)
+			{
+				dl->AddRectFilled(ImVec2(x, cy - cell * 0.42f), ImVec2(x + cell * 0.82f, cy + cell * 0.42f), Dim(tile, dim), cell * 0.12f);
+				DrawArrow(dl, ImVec2(x + cell * 0.41f, cy), cell * 0.66f, d, Dim(arrow, dim));
+				x += cell * 0.82f + gap;
+			}
+			// Button: coloured disc with the game's kanji (weak / medium / strong).
+			const ImU32 disc = (n.button == 'L') ? IM_COL32(230, 190, 40, 255) :
+			                   (n.button == 'M') ? IM_COL32(40, 170, 70, 255) : IM_COL32(50, 110, 230, 255);
+			const ImVec2 c(x + cell * 0.5f, cy);
+			dl->AddCircleFilled(c, cell * 0.5f, Dim(disc, dim));
+			dl->AddCircle(c, cell * 0.5f, Dim(IM_COL32(255, 255, 255, 200), dim), 0, cell * 0.06f);
+			const char* label = (n.button == 'L') ? (kanji ? "\xE5\xBC\xB1" : "L") :
+			                    (n.button == 'M') ? (kanji ? "\xE4\xB8\xAD" : "M") : (kanji ? "\xE5\xBC\xB7" : "H");
+			ImFont* font = kanji ? kanji : ImGui::GetFont();
+			const float fs = cell * 0.72f;
+			const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, label);
+			dl->AddText(font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), Dim(IM_COL32(255, 255, 255, 255), dim), label);
+			x += cell + gap;
+		}
+		return x;
+	}
+
+	/// Mission select screen in challenge mode: covers the game's mission list and description with the
+	/// challenges of the character on screen.
+	static void DrawSelectPanel(float x0, float y0, float w, float h)
+	{
+		std::vector<Challenge> list;
+		size_t cursor = 0;
+		{
+			std::unique_lock lock(s_mutex);
+			for (const size_t i : s_list)
+				list.push_back(s_all[i]);
+			cursor = s_cursor;
+		}
+		ImDrawList* dl = ImGui::GetBackgroundDrawList();
+		ImFont* font = ImGui::GetFont();
+		auto X = [&](float px) { return x0 + w * (px / 827.0f); };
+		auto Y = [&](float py) { return y0 + h * (py / 620.0f); };
+		auto text = [&](float px, float py, float size_px, ImU32 col, const std::string& t) {
+			dl->AddText(font, h * (size_px / 620.0f), ImVec2(X(px), Y(py)), col, t.c_str());
+		};
+		static constexpr ImU32 gold = IM_COL32(200, 162, 74, 255);
+		static constexpr ImU32 cream = IM_COL32(243, 231, 196, 255);
+		static constexpr ImU32 grey = IM_COL32(169, 159, 147, 255);
+
+		// Mission list: previous, current (highlighted), next.
+		dl->AddRectFilled(ImVec2(X(215), Y(160)), ImVec2(X(655), Y(312)), IM_COL32(8, 6, 12, 255), h * 0.01f);
+		dl->AddRect(ImVec2(X(215), Y(160)), ImVec2(X(655), Y(312)), IM_COL32(200, 162, 74, 120), h * 0.01f);
+		if (list.empty())
+		{
+			text(235, 220, 24, cream, "No challenges for this character");
+			text(235, 255, 16, grey, "Add some in the challenges folder (see default.yaml).");
+		}
+		else
+		{
+			const size_t n = list.size();
+			const std::string header = fmt::format("CHALLENGE {} / {}", cursor + 1, n);
+			text(235, 168, 16, gold, header);
+			if (n > 1)
+				text(250, 194, 18, grey, list[(cursor + n - 1) % n].name);
+			dl->AddRectFilled(ImVec2(X(225), Y(222)), ImVec2(X(645), Y(258)),
+				IM_COL32(200, 16, 46, 200), h * 0.006f);
+			text(245, 226, 26, IM_COL32(255, 255, 255, 255), list[cursor].name);
+			if (n > 2)
+				text(250, 268, 18, grey, list[(cursor + 1) % n].name);
+		}
+
+		// Description box: difficulty, description, combo, controls.
+		dl->AddRectFilled(ImVec2(X(40), Y(392)), ImVec2(X(640), Y(566)), IM_COL32(8, 6, 12, 255), h * 0.01f);
+		dl->AddRect(ImVec2(X(40), Y(392)), ImVec2(X(640), Y(566)), IM_COL32(200, 162, 74, 120), h * 0.01f);
+		if (!list.empty())
+		{
+			const Challenge& c = list[cursor];
+			std::string stars;
+			for (int i = 0; i < 5; i++)
+				stars += (i < c.difficulty) ? "\xE2\x98\x85" : "\xE2\x98\x86";
+			text(56, 400, 18, gold, c.difficulty > 0 ? fmt::format("{}   {}", c.character, stars) : c.character);
+			std::string desc = c.description.empty() ? std::string("Land the combo shown below.") : c.description;
+			if (desc.size() > 70)
+			{
+				const size_t cut = desc.rfind(' ', 70);
+				desc.insert(cut == std::string::npos ? 70 : cut, "\n");
+			}
+			text(56, 426, 17, cream, desc);
+			DrawCombo(dl, X(56), Y(500), h * (30.0f / 620.0f), c.steps, 0, false);
+		}
+		text(56, 538, 14, grey, "UP / DOWN  choose      CIRCLE  start      CROSS  back");
+	}
+} // namespace Challenges
+
 void Challenges::DrawOverlay()
 {
-	Challenge ch;
-	{
-		std::unique_lock lock(s_mutex);
-		if (!s_pending_set || !s_installed)
-			return;
-		ch = s_pending;
-	}
-	// Only while the challenge's mission runs and the game shows its own bar.
-	// (At success the game clears the "fight runs" flag; the bar stays and says CLEAR.)
-	const bool done = (ReadEE32(COND0) & 1) != 0;
-	if (ReadEE32(GAME_MODE) != 8 || ReadEE32(COND0_CHECK) != COMBINATION_CHECK || (!(ReadEE32(GAME_FLAGS) & 0x10) && !done))
-		return;
-	const u32 progress = std::min<u32>(ReadEE32(PROGRESS), static_cast<u32>(ch.steps.size()));
-
 	float x0, y0, x1, y1;
 	GSGetLastDrawRect(&x0, &y0, &x1, &y1);
 	const float w = x1 - x0, h = y1 - y0;
 	if (w <= 0.0f || h <= 0.0f)
 		return;
+
+	bool on_select;
+	Challenge ch;
+	bool have_challenge;
+	{
+		std::unique_lock lock(s_mutex);
+		on_select = s_mode && s_on_select;
+		have_challenge = s_pending_set && s_installed;
+		if (have_challenge)
+			ch = s_pending;
+	}
+	if (on_select && ReadEE32(SCENE) == 14)
+	{
+		DrawSelectPanel(x0, y0, w, h);
+		return;
+	}
+	if (!have_challenge)
+		return;
+
+	// Only while the challenge's mission runs and the game shows its own bar.
+	// (At success the game clears the "fight runs" flag; the bar stays and says CLEAR.)
+	const bool done = (ReadEE32(COND0) & 1) != 0;
+	if (ReadEE32(GAME_MODE) != 8 || ReadEE32(SCENE) == 14 || ReadEE32(COND0_CHECK) != COMBINATION_CHECK ||
+		(!(ReadEE32(GAME_FLAGS) & 0x10) && !done))
+	{
+		return;
+	}
+	const u32 progress = std::min<u32>(ReadEE32(PROGRESS), static_cast<u32>(ch.steps.size()));
 
 	// The game's bar: a black band over the full width, rows 31-57 of a 620 line picture.
 	const float top = y0 + h * (31.0f / 620.0f);
@@ -421,59 +715,8 @@ void Challenges::DrawOverlay()
 	const float bh = bottom - top;
 	ImDrawList* dl = ImGui::GetBackgroundDrawList();
 	dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(0, 0, 0, 255));
-
-	const float cell = bh * 0.86f;      // icon size
 	const float cy = top + bh * 0.5f;
-	const float gap = bh * 0.10f;
-	float x = x0 + w * (12.0f / 827.0f);
-	ImFont* kanji = ImGuiManager::GetChallengeFont();
-	static constexpr ImU32 tile = IM_COL32(110, 110, 118, 255);
-	static constexpr ImU32 arrow = IM_COL32(190, 150, 255, 255);
-
-	auto chevron = [&](float cx, ImU32 col) {
-		const float s = cell * 0.30f;
-		dl->AddTriangleFilled(ImVec2(cx - s * 0.5f, cy - s), ImVec2(cx + s * 0.5f, cy), ImVec2(cx - s * 0.5f, cy + s), col);
-	};
-
-	for (size_t i = 0; i < ch.steps.size(); i++)
-	{
-		Notation n;
-		if (!ParseInput(ch.steps[i].input, &n))
-			continue;
-		const bool dim = done || i < progress;
-		if (i > 0)
-		{
-			chevron(x + cell * 0.18f, Dim(tile, dim));
-			x += cell * 0.45f;
-		}
-		if (n.jump)
-		{
-			const ImVec2 a(x, cy - cell * 0.42f), b(x + cell * 0.7f, cy + cell * 0.42f);
-			dl->AddRectFilled(a, b, Dim(tile, dim), cell * 0.12f);
-			DrawArrow(dl, ImVec2(x + cell * 0.35f, cy), cell * 0.62f, '8', Dim(IM_COL32(255, 210, 90, 255), dim));
-			x += cell * 0.7f + gap;
-		}
-		for (const char d : n.directions)
-		{
-			const ImVec2 a(x, cy - cell * 0.42f), b(x + cell * 0.82f, cy + cell * 0.42f);
-			dl->AddRectFilled(a, b, Dim(tile, dim), cell * 0.12f);
-			DrawArrow(dl, ImVec2(x + cell * 0.41f, cy), cell * 0.66f, d, Dim(arrow, dim));
-			x += cell * 0.82f + gap;
-		}
-		// Button: coloured disc with the game's kanji (weak / medium / strong).
-		const ImU32 disc = (n.button == 'L') ? IM_COL32(230, 190, 40, 255) :
-		                   (n.button == 'M') ? IM_COL32(40, 170, 70, 255) : IM_COL32(50, 110, 230, 255);
-		const ImVec2 c(x + cell * 0.5f, cy);
-		dl->AddCircleFilled(c, cell * 0.5f, Dim(disc, dim));
-		dl->AddCircle(c, cell * 0.5f, Dim(IM_COL32(255, 255, 255, 200), dim), 0, cell * 0.06f);
-		const char* label = (n.button == 'L') ? (kanji ? "\xE5\xBC\xB1" : "L") :
-		                    (n.button == 'M') ? (kanji ? "\xE4\xB8\xAD" : "M") : (kanji ? "\xE5\xBC\xB7" : "H");
-		ImFont* font = kanji ? kanji : ImGui::GetFont();
-		const float fs = cell * 0.72f;
-		const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, label);
-		dl->AddText(font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), Dim(IM_COL32(255, 255, 255, 255), dim), label);
-		x += cell + gap;
-	}
+	const float x = DrawCombo(dl, x0 + w * (12.0f / 827.0f), cy, bh * 0.86f, ch.steps, progress, done);
 
 	// Challenge name at the right end of the band.
 	ImFont* font = ImGui::GetFont();

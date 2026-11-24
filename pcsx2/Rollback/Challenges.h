@@ -51,6 +51,7 @@ namespace Challenges
 		const char* name;
 		u8 row; // character select grid
 		u8 col;
+		u8 id;  // the game's character number (0x51d8ec on the mission select screen)
 	};
 
 	/// Playable characters with their place on the character select grid.
@@ -72,9 +73,19 @@ namespace Challenges
 	};
 	bool ParseInput(std::string_view input, Notation* out);
 
-	/// Boot shortcut script: main menu -> mission mode -> character -> "Combination 1" -> installs the
-	/// challenge (step "challenge") -> starts the mission and closes its intro text.
-	std::string BootScript(const Challenge& challenge);
+	/// Boot shortcut script: main menu -> mission mode -> the character -> its mission select screen.
+	std::string BootScript(const std::string& character);
+
+	/// Challenge mode: on the mission select screen Mawarunco takes over the list (up/down choose a challenge of
+	/// the current character, circle starts it in the character's "Combination 1" mission). all = every
+	/// loaded challenge; start = the challenge to show first. UI thread.
+	void SetMode(std::vector<Challenge> all, const Challenge& start);
+	void ClearMode();
+
+	/// Called at the input poll point (offline). CPU thread.
+	void OnInputPolled();
+	/// True while challenge mode feeds the game's input (mission select screen).
+	bool OwnsInput();
 
 	/// The challenge the next boot runs (copied). Cleared when the VM shuts down.
 	void SetPending(const Challenge& challenge);

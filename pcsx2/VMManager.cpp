@@ -3081,6 +3081,8 @@ void VMManager::Internal::PollInputOnCPUThread()
 		LatencyTest::OnInputPolled();
 	else
 	{
+		// Challenge mode drives the mission select screen's list (offline only).
+		Challenges::OnInputPolled();
 		RollbackTest::OnInputPolled();
 		if (RunAhead::IsActive())
 			RunAhead::OnInputPolled();

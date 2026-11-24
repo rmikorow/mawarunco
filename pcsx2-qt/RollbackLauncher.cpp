@@ -863,13 +863,15 @@ void RollbackLauncher::onStartChallenge()
 	const int index = sel.isEmpty() ? -1 : sel.first()->data(0, Qt::UserRole).toInt();
 	if (index < 0 || index >= static_cast<int>(m_challenges.size()) || QtHost::IsVMValid())
 		return;
+	// The game opens the character's mission select screen; there challenge mode lists all challenges of the
+	// character (starting with this one) and starts the chosen one.
 	const Challenges::Challenge& c = m_challenges[static_cast<size_t>(index)];
-	const std::string script = Challenges::BootScript(c);
+	const std::string script = Challenges::BootScript(c.character);
 	if (script.empty())
 		return;
-	Challenges::SetPending(c);
+	Challenges::SetMode(m_challenges, c);
 	if (!boot(std::string(), script.c_str()))
-		Challenges::ClearPending();
+		Challenges::ClearMode();
 }
 
 void RollbackLauncher::loadButtonLayout()
