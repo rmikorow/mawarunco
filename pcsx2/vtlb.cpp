@@ -244,10 +244,30 @@ RETURNS_R128 vtlb_memRead128(u32 mem)
 	}
 }
 
+// Rollback fork, research tool: logs EE writes into [g_write_watch_lo, +len) with the writing code's
+// address. Only the interpreter goes through here for RAM (the recompiler writes directly), so use it with
+// the EE recompiler off. Set by the boot shortcut's watch=ADDR:LEN step.
+u32 g_write_watch_lo = 0;
+u32 g_write_watch_len = 0;
+u64 g_write_watch_value = ~0ull; // only writes of this value, all = any non-zero value
+static u32 s_write_watch_count = 0;
+
+static void WriteWatchLog(u32 addr, u64 lo, u64 hi, uint bits)
+{
+	// Clearing writes (zero) are frequent and rarely interesting.
+	if ((lo | hi) == 0 || (g_write_watch_value != ~0ull && (lo != g_write_watch_value || hi != 0)) ||
+		s_write_watch_count++ >= 300)
+		return;
+	Console.WriteLn("WRITE WATCH %08x <- %016llx%016llx (%u bit) pc %08x ra %08x sp %08x", addr, hi, lo, bits,
+		cpuRegs.pc - 4, cpuRegs.GPR.n.ra.UL[0], cpuRegs.GPR.n.sp.UL[0]);
+}
+
 template <typename DataType>
 void vtlb_memWrite(u32 addr, DataType data)
 {
 	static const uint DataSize = sizeof(DataType) * 8;
+	if (g_write_watch_len && ((addr & 0x1fffffff) - g_write_watch_lo) < g_write_watch_len) [[unlikely]]
+		WriteWatchLog(addr, static_cast<u64>(data), 0, DataSize);
 
 	auto vmv = vtlbdata.vmap[addr >> VTLB_PAGE_BITS];
 
@@ -288,6 +308,11 @@ void vtlb_memWrite(u32 addr, DataType data)
 
 void TAKES_R128 vtlb_memWrite128(u32 mem, r128 value)
 {
+	if (g_write_watch_len && ((mem & 0x1fffffff) - g_write_watch_lo + 15) < g_write_watch_len + 15) [[unlikely]]
+	{
+		const u128 v = r128_to_u128(value);
+		WriteWatchLog(mem, v.lo, v.hi, 128);
+	}
 	auto vmv = vtlbdata.vmap[mem >> VTLB_PAGE_BITS];
 
 	if (!vmv.isHandler(mem))

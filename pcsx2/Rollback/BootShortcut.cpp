@@ -33,6 +33,10 @@
 #include <string>
 #include <vector>
 
+extern u32 g_write_watch_lo;
+extern u32 g_write_watch_len;
+extern u64 g_write_watch_value;
+
 namespace BootShortcut
 {
 	enum class StepKind
@@ -43,6 +47,7 @@ namespace BootShortcut
 		Shot,
 		DumpRam,
 		Names,
+		Watch,
 	};
 
 	struct Step
@@ -208,6 +213,21 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 			// writes the HUD patch with the name for P1 when reached (after the game has booted).
 			FucNames::SetLocal(token.substr(5));
 			step.kind = StepKind::Names;
+		}
+		else if (token.starts_with("watch="))
+		{
+			// Research: log EE writes into ADDR..ADDR+LEN (hex) with the writing code (EE interpreter only).
+			// watch=ADDR[:LEN[:VALUE]] (hex): VALUE limits the log to writes of that value.
+			const std::vector<std::string_view> parts = StringUtil::SplitString(token.substr(6), ':', false);
+			const std::optional<u32> lo = StringUtil::FromChars<u32>(parts[0], 16);
+			const std::optional<u32> len = (parts.size() > 1) ? StringUtil::FromChars<u32>(parts[1], 16) : std::optional<u32>(4);
+			const std::optional<u32> val = (parts.size() > 2) ? StringUtil::FromChars<u32>(parts[2], 16) : std::optional<u32>(0xffffffffu);
+			if (!lo || !len || !val)
+				return fail("bad watch range");
+			step.kind = StepKind::Watch;
+			step.addr = *lo;
+			step.value = *len;
+			step.size = *val;
 		}
 		else if (token == "slow")
 		{
@@ -440,6 +460,15 @@ void BootShortcut::OnInputPolled()
 				memWrite16(step.addr, static_cast<u16>(step.value));
 			else
 				memWrite32(step.addr, step.value);
+			s_step++;
+			continue;
+		}
+		if (step.kind == StepKind::Watch)
+		{
+			g_write_watch_lo = step.addr;
+			g_write_watch_len = step.value;
+			g_write_watch_value = (step.size == 0xffffffffu) ? ~0ull : step.size;
+			Console.WriteLn(fmt::format("Boot shortcut: watching writes to {:08x}+{:x} (frame {})", step.addr, step.value, s_frame));
 			s_step++;
 			continue;
 		}
