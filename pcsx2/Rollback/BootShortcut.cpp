@@ -48,6 +48,7 @@ namespace BootShortcut
 		DumpRam,
 		Names,
 		Watch,
+		Log,
 	};
 
 	struct Step
@@ -213,6 +214,18 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 			// writes the HUD patch with the name for P1 when reached (after the game has booted).
 			FucNames::SetLocal(token.substr(5));
 			step.kind = StepKind::Names;
+		}
+		else if (token.starts_with("logp:"))
+		{
+			// Research: logs the 32-bit value at *(u32*)PTR + OFF (hex), e.g. a field of the fighter.
+			const std::vector<std::string_view> parts = StringUtil::SplitString(token.substr(5), ':', false);
+			const std::optional<u32> ptr = StringUtil::FromChars<u32>(parts[0], 16);
+			const std::optional<u32> off = (parts.size() > 1) ? StringUtil::FromChars<u32>(parts[1], 16) : std::optional<u32>(0);
+			if (!ptr || !off)
+				return fail("bad logp");
+			step.kind = StepKind::Log;
+			step.addr = *ptr;
+			step.value = *off;
 		}
 		else if (token.starts_with("watch="))
 		{
@@ -460,6 +473,14 @@ void BootShortcut::OnInputPolled()
 				memWrite16(step.addr, static_cast<u16>(step.value));
 			else
 				memWrite32(step.addr, step.value);
+			s_step++;
+			continue;
+		}
+		if (step.kind == StepKind::Log)
+		{
+			const u32 base = memRead32(step.addr);
+			const u32 value = base ? memRead32(base + step.value) : 0;
+			Console.WriteLn(fmt::format("BOOT LOG frame {}: [{:08x}]+{:x} = {} ({:#x})", s_frame, step.addr, step.value, value, value));
 			s_step++;
 			continue;
 		}
