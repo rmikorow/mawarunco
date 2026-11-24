@@ -125,3 +125,6 @@ CMakeSettings.json
 /ci-artifacts/
 /out/
 /.cache/
+
+# Rollback fork: challenges copied into the dev build (source: tools/rollback/package/challenges)
+/bin/challenges/

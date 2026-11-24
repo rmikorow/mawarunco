@@ -4,6 +4,7 @@
 #pragma once
 
 #include "pcsx2/Input/InputManager.h"
+#include "pcsx2/Rollback/Challenges.h"
 #include "pcsx2/Rollback/FucButtons.h"
 
 #include <QtCore/QElapsedTimer>
@@ -68,6 +69,9 @@ private Q_SLOTS:
 	void onCreateRoomClicked();
 	void onJoinRoomClicked();
 	void sendHeartbeat();
+	void reloadChallenges();
+	void onChallengeSelected();
+	void onStartChallenge();
 
 private:
 	/// Finds BIOS and disc image and updates the status lines. Returns true if both are there.
@@ -130,6 +134,12 @@ private:
 	QString m_room_id;    // room this player hosts, empty = none
 	QString m_room_token; // proves to the lobby that the room is ours
 	QString m_room_guest; // joiner announced by the lobby (shown once)
+	// Challenges page: custom combo missions from the challenges folder.
+	QTreeWidget* m_challenge_list = nullptr;
+	QLabel* m_challenge_info = nullptr;
+	QLabel* m_challenge_errors = nullptr;
+	QPushButton* m_challenge_start = nullptr;
+	std::vector<Challenges::Challenge> m_challenges;
 	QElapsedTimer m_guest_wait; // since the joiner was announced; reopen the room if they never connect
 	// Button config page: one row per action (index = action, 0 unused) with the glyph of its button.
 	std::array<QPushButton*, FucButtons::NUM_ACTIONS> m_action_rows = {};

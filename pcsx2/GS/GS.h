@@ -103,6 +103,8 @@ void GSgetTitleStats(std::string& info);
 /// Converts window position to normalized display coordinates (0..1). A value less than 0 or greater than 1 is
 /// returned if the position lies outside the display area.
 void GSTranslateWindowToDisplayCoordinates(float window_x, float window_y, float* display_x, float* display_y);
+/// Rollback fork: where the last presented game picture was drawn in the window (left, top, right, bottom).
+void GSGetLastDrawRect(float* left, float* top, float* right, float* bottom);
 
 void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config);
 void GSSetSoftwareRendering(bool software_renderer, GSInterlaceMode new_interlace);

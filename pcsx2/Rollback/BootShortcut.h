@@ -5,6 +5,7 @@
 
 #include "common/Pcsx2Defs.h"
 
+#include <string>
 #include <string_view>
 
 class Error;
@@ -53,6 +54,10 @@ namespace BootShortcut
 
 	/// True from the request until the VM shuts down: no memory cards in this session.
 	bool MemoryCardsOff();
+
+	/// The built-in menu script: boot to the main menu, unlock all characters, then DOWN x downs and CIRCLE
+	/// (e.g. 2 = Vs. 2P, 5 = Practice, 7 = Mission), ending on that mode's character select.
+	std::string MenuScript(int downs);
 
 	/// VM shutdown: aborts and ends the session (memory cards available again).
 	void OnShutdown();

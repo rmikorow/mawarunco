@@ -33,6 +33,7 @@
 #include "Recording/InputRecordingControls.h"
 #include "Rollback/Rollback.h"
 #include "Rollback/PerfReport.h"
+#include "Rollback/Challenges.h"
 #include "Rollback/LatencyTest.h"
 #include "Rollback/BootShortcut.h"
 #include "Rollback/Netplay.h"
@@ -1718,6 +1719,7 @@ void VMManager::Shutdown(bool save_resume_state)
 	LatencyTest::Abort();
 	RunAhead::Abort();
 	PerfReport::OnShutdown();
+	Challenges::OnShutdown();
 	BootShortcut::OnShutdown();
 	Netplay::Stop();
 

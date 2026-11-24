@@ -21,6 +21,7 @@
 #include "ImGui/ImGuiFullscreen.h"
 #include "ImGui/ImGuiManager.h"
 #include "ImGui/ImGuiOverlays.h"
+#include "Rollback/Challenges.h"
 #include "Input/InputManager.h"
 #include "MTGS.h"
 #include "Patch.h"
@@ -1823,6 +1824,7 @@ void ImGuiManager::RenderOverlays()
 	DrawSettingsOverlay(scale, margin, spacing);
 	DrawShaderCompileIndicator(scale, margin, spacing);
 	DrawInputsOverlay(scale, margin, spacing);
+	Challenges::DrawOverlay();
 	if (SaveStateSelectorUI::s_open)
 		SaveStateSelectorUI::Draw();
 }

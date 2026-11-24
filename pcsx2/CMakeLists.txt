@@ -966,6 +966,7 @@ set(pcsx2RecordingSources
 	Rollback/BootShortcut.cpp
 	Rollback/FucButtons.cpp
 	Rollback/FucNames.cpp
+	Rollback/Challenges.cpp
 	Rollback/PerfReport.cpp
 	Rollback/RunAhead.cpp
 	Rollback/RollbackTest.cpp
@@ -984,6 +985,7 @@ set(pcsx2RecordingHeaders
 	Rollback/BootShortcut.h
 	Rollback/FucButtons.h
 	Rollback/FucNames.h
+	Rollback/Challenges.h
 	Rollback/PerfReport.h
 	Rollback/RunAhead.h
 	Rollback/RollbackTest.h

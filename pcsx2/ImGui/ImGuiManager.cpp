@@ -765,6 +765,44 @@ bool ImGuiManager::AddEmojiFont()
 	return true;
 }
 
+// Rollback fork: the challenge combo bar shows the game's button kanji. The font is taken from Windows at
+// run time (not shipped); without it the bar shows L / M / H.
+static std::vector<u8> s_challenge_font_data;
+static ImFont* s_challenge_font = nullptr;
+
+static ImFont* AddChallengeFont()
+{
+	if (s_challenge_font_data.empty())
+	{
+#ifdef _WIN32
+		const char* windir = std::getenv("WINDIR");
+		const std::string fonts = Path::Combine(windir ? windir : "C:\\Windows", "Fonts");
+		static constexpr const char* candidates[] = {"YuGothB.ttc", "YuGothM.ttc", "msgothic.ttc", "meiryob.ttc"};
+		for (const char* name : candidates)
+		{
+			const std::string path = Path::Combine(fonts, name);
+			if (std::optional<std::vector<u8>> data = FileSystem::ReadBinaryFile(path.c_str()); data.has_value() && !data->empty())
+			{
+				s_challenge_font_data = std::move(*data);
+				break;
+			}
+		}
+#endif
+		if (s_challenge_font_data.empty())
+			return nullptr;
+	}
+	ImFontConfig cfg;
+	cfg.FontDataOwnedByAtlas = false;
+	cfg.FontNo = 0;
+	return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(
+		s_challenge_font_data.data(), static_cast<int>(s_challenge_font_data.size()), FONT_BASE_SIZE, &cfg, nullptr);
+}
+
+ImFont* ImGuiManager::GetChallengeFont()
+{
+	return s_challenge_font;
+}
+
 bool ImGuiManager::AddImGuiFonts()
 {
 	ImGuiIO& io = ImGui::GetIO();
@@ -781,6 +819,8 @@ bool ImGuiManager::AddImGuiFonts()
 	s_osd_font = AddOsdFont();
 	if (!s_osd_font || !AddIconFonts() || !AddEmojiFont())
 		return false;
+
+	s_challenge_font = AddChallengeFont();
 
 	ImGuiFullscreen::SetFont(s_standard_font);
 	return true;

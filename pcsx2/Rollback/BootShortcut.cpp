@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Rollback/BootShortcut.h"
+#include "Rollback/Challenges.h"
 #include "Rollback/FucButtons.h"
 #include "Rollback/FucNames.h"
 #include "Rollback/Netplay.h"
@@ -29,6 +30,7 @@
 #define XXH_INLINE_ALL 1
 #include "xxhash.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +51,7 @@ namespace BootShortcut
 		Names,
 		Watch,
 		Log,
+		Challenge,
 	};
 
 	struct Step
@@ -60,6 +63,7 @@ namespace BootShortcut
 		u32 addr = 0;        // Poke
 		u32 value = 0;       // Poke
 		u32 size = 0;        // Poke: 1, 2 or 4 bytes
+		std::string text;    // Challenge: CHAR:N (tests), empty = the challenge chosen in the launcher
 	};
 
 	struct Script
@@ -215,6 +219,14 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 			FucNames::SetLocal(token.substr(5));
 			step.kind = StepKind::Names;
 		}
+		else if (token == "challenge" || token.starts_with("challenge="))
+		{
+			// Installs the chosen challenge (Challenges::SetPending) into the game. Tests: challenge=CHAR:N
+			// picks the N-th challenge of the character from the challenges folder ('_' for spaces).
+			if (token.starts_with("challenge="))
+				step.text = token.substr(10);
+			step.kind = StepKind::Challenge;
+		}
 		else if (token.starts_with("logp:"))
 		{
 			// Research: logs the 32-bit value at *(u32*)PTR + OFF (hex), e.g. a field of the fighter.
@@ -333,6 +345,11 @@ bool BootShortcut::Request(std::string_view script, Error* error)
 	// (also offline, where the card contents would differ between machines).
 	s_cards_off = true;
 	return true;
+}
+
+std::string BootShortcut::MenuScript(int downs)
+{
+	return FucMenuScript(downs);
 }
 
 bool BootShortcut::MemoryCardsOff()
@@ -473,6 +490,33 @@ void BootShortcut::OnInputPolled()
 				memWrite16(step.addr, static_cast<u16>(step.value));
 			else
 				memWrite32(step.addr, step.value);
+			s_step++;
+			continue;
+		}
+		if (step.kind == StepKind::Challenge)
+		{
+			if (!step.text.empty())
+			{
+				// Tests: the N-th challenge of the character from the challenges folder ('_' for spaces).
+				const size_t colon = step.text.rfind(':');
+				std::string who = step.text.substr(0, colon);
+				std::replace(who.begin(), who.end(), '_', ' ');
+				const u32 n = (colon == std::string::npos) ? 1 : StringUtil::FromChars<u32>(step.text.substr(colon + 1)).value_or(0);
+				const std::string character = Challenges::FindCharacter(who);
+				std::vector<std::string> problems;
+				u32 seen = 0;
+				for (const Challenges::Challenge& c : Challenges::LoadFolder(Challenges::Folder(), &problems))
+				{
+					if (c.character == character && ++seen == n)
+					{
+						Challenges::SetPending(c);
+						break;
+					}
+				}
+				for (const std::string& p : problems)
+					Console.Warning(fmt::format("Challenges: {}", p));
+			}
+			Challenges::Install();
 			s_step++;
 			continue;
 		}

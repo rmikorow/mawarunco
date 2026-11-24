@@ -1,0 +1,53 @@
+# Mawarunco challenges: custom "Combination" missions.
+#
+# Each character has a list of challenges; each challenge has a list of steps.
+#   input: numpad notation shown on the combo bar: [j.]<directions><button>
+#          directions: 1-9 like a numpad (2 = down, 6 = forward, 236 = quarter circle forward), 5 = none
+#          button: L (weak), M (medium), H (strong)          examples: 5M, 2H, 236L, j.H
+#   id:    the move ID the game checks. It can be left out for moves that are the same for every
+#          character (5M, 5H, 2M, 2H, 236L, 236M); other moves need it.
+# A challenge has 1 to 24 steps. Put your own files (*.yaml) next to this one; all are read.
+#
+# Characters: Saber, Rin, Shirou, Archer, Lancer, Caster, Assassin, Rider, Berserker, Gilgamesh, Kirei,
+# Kuzuki, Bazett, Luviagelita, Leysritt, Sakura, Saber Alter
+
+version: 1
+characters:
+  Saber:
+    - name: Combination 1
+      description: The game's own first combo mission, for comparison.
+      difficulty: 1
+      steps:
+        - input: 5M
+        - input: 5H
+        - input: 236M
+          id: 161
+        - input: 236M     # second hit of the same special: its own move ID
+          id: 257
+        - input: 236M
+          id: 260
+    - name: Two Hits
+      description: Medium, then strong while the first hit still connects.
+      difficulty: 1
+      steps:
+        - input: 5M
+        - input: 5H
+    - name: Rin's Route
+      description: Rin's first combo, played with Saber.
+      difficulty: 2
+      steps:
+        - input: 5M
+        - input: 2M
+        - input: 5H
+        - input: 2H
+        - input: 236L
+  Rin:
+    - name: Combination 1
+      description: The game's own first combo mission, for comparison.
+      difficulty: 1
+      steps:
+        - input: 5M
+        - input: 2M
+        - input: 5H
+        - input: 2H
+        - input: 236L

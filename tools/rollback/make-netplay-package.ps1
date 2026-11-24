@@ -149,6 +149,10 @@ if ($check -notmatch '(?m)^RollbackLauncher = true') { throw 'Settings have no [
 # Rewritten line by line so the package gets Windows line endings (CRLF) whatever the checkout uses.
 Get-Content (Join-Path $template 'README.txt') | Set-Content (Join-Path $out 'README.txt') -Encoding ascii
 
+# ---- Challenges (custom combo missions, YAML) ---------------------------------------------------------------
+New-Item -ItemType Directory -Force (Join-Path $out 'challenges') | Out-Null
+Copy-Item (Join-Path $template 'challenges\*.yaml') -Destination (Join-Path $out 'challenges')
+
 # ---- Licenses and source (GPL: the changes to PCSX2 v2.8.2 as a patch) -------------------------------
 # Rust crates linked into the program (3rdparty/ggrs-capi, from Cargo.lock): each crate's license files go
 # to docs\rust-licenses\<crate>-<version>, plus an overview with the license of each crate.

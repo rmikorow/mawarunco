@@ -501,6 +501,59 @@ RollbackLauncher::RollbackLauncher()
 	training->addWidget(m_practice_button);
 	training->addStretch(1);
 
+	// ---- Page: challenges ------------------------------------------------------------------------------
+	// Custom combo missions: the game starts the character's combo mission with the challenge's combo.
+	QVBoxLayout* challenges = nullptr;
+	QFrame* challenges_page = make_page(tr("CHALLENGES"),
+		tr("Combo challenges. Pick one: the game starts the character's combo mission with that combo, and the "
+		   "bar at the top shows your progress. Challenges come from the \"challenges\" folder (*.yaml files)."),
+		&challenges);
+	QHBoxLayout* ch_body = new QHBoxLayout();
+	ch_body->setSpacing(14);
+	m_challenge_list = new QTreeWidget(challenges_page);
+	m_challenge_list->setHeaderHidden(true);
+	m_challenge_list->setMinimumWidth(230);
+	m_challenge_list->setMaximumWidth(280);
+	ch_body->addWidget(m_challenge_list);
+	QVBoxLayout* ch_right = new QVBoxLayout();
+	m_challenge_info = new QLabel(challenges_page);
+	m_challenge_info->setWordWrap(true);
+	m_challenge_info->setTextFormat(Qt::RichText);
+	m_challenge_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+	m_challenge_info->setMinimumHeight(160);
+	ch_right->addWidget(m_challenge_info, 1);
+	m_challenge_start = make_action(tr("START CHALLENGE"));
+	m_challenge_start->setEnabled(false);
+	ch_right->addWidget(m_challenge_start);
+	ch_body->addLayout(ch_right, 1);
+	challenges->addLayout(ch_body, 1);
+	QHBoxLayout* ch_tools = new QHBoxLayout();
+	m_challenge_errors = new QLabel(challenges_page);
+	m_challenge_errors->setObjectName(QStringLiteral("Hint"));
+	m_challenge_errors->setTextFormat(Qt::PlainText);
+	m_challenge_errors->setWordWrap(true);
+	ch_tools->addWidget(m_challenge_errors, 1);
+	QPushButton* ch_reload = new QPushButton(tr("Reload"), challenges_page);
+	ch_reload->setObjectName(QStringLiteral("Tab"));
+	ch_tools->addWidget(ch_reload);
+	QPushButton* ch_folder = new QPushButton(tr("Open folder"), challenges_page);
+	ch_folder->setObjectName(QStringLiteral("Tab"));
+	ch_tools->addWidget(ch_folder);
+	challenges->addLayout(ch_tools);
+	connect(ch_reload, &QPushButton::clicked, this, &RollbackLauncher::reloadChallenges);
+	connect(ch_folder, &QPushButton::clicked, this, []() {
+		const QString folder = QString::fromStdString(Challenges::Folder());
+		QDir().mkpath(folder);
+		QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+	});
+	connect(m_challenge_list, &QTreeWidget::itemSelectionChanged, this, &RollbackLauncher::onChallengeSelected);
+	connect(m_challenge_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
+		if (item && item->data(0, Qt::UserRole).toInt() >= 0)
+			onStartChallenge();
+	});
+	connect(m_challenge_start, &QPushButton::clicked, this, &RollbackLauncher::onStartChallenge);
+	reloadChallenges();
+
 	// ---- Page: button config ------------------------------------------------------------------------------
 	// Like the game's CONTROLLER SETTINGS menu: one row per action with the PS2 button it is on. Click a row,
 	// then press the button on your controller (the PCSX2 mapping of port 1 tells which PS2 button it is).
@@ -650,6 +703,7 @@ RollbackLauncher::RollbackLauncher()
 
 	QPushButton* menu_online = add_menu_entry(tr("ONLINE"), online_scroll);
 	add_menu_entry(tr("TRAINING"), training_page);
+	add_menu_entry(tr("CHALLENGES"), challenges_page);
 	add_menu_entry(tr("BUTTON CONFIG"), buttons_page);
 	add_menu_entry(tr("DISPLAY"), display_page);
 	menu->addStretch(1);
@@ -719,6 +773,103 @@ RollbackLauncher::RollbackLauncher()
 	connect(g_emu_thread, &EmuThread::onVMStopped, this, &RollbackLauncher::showAgain);
 
 	refreshStatus();
+}
+
+// Notation for the launcher: numpad digits as arrows, the button as the game's kanji.
+static QString ChallengeInputText(const std::string& input)
+{
+	Challenges::Notation n;
+	if (!Challenges::ParseInput(input, &n))
+		return QString::fromStdString(input);
+	static const char* arrows[] = {"", "\u2199", "\u2193", "\u2198", "\u2190", "", "\u2192", "\u2196", "\u2191", "\u2197"};
+	QString s;
+	if (n.jump)
+		s += QStringLiteral("j.");
+	for (const char d : n.directions)
+		s += QString::fromUtf8(arrows[d - '0']);
+	s += (n.button == 'L') ? QStringLiteral("\u5f31") : (n.button == 'M') ? QStringLiteral("\u4e2d") : QStringLiteral("\u5f37");
+	return s;
+}
+
+void RollbackLauncher::reloadChallenges()
+{
+	std::vector<std::string> problems;
+	m_challenges = Challenges::LoadFolder(Challenges::Folder(), &problems);
+	m_challenge_list->clear();
+	QTreeWidgetItem* first = nullptr;
+	for (const Challenges::Character& chr : Challenges::Characters())
+	{
+		QTreeWidgetItem* parent = nullptr;
+		for (size_t i = 0; i < m_challenges.size(); i++)
+		{
+			if (m_challenges[i].character != chr.name)
+				continue;
+			if (!parent)
+			{
+				parent = new QTreeWidgetItem(m_challenge_list, {QString::fromUtf8(chr.name)});
+				parent->setData(0, Qt::UserRole, -1);
+				parent->setFlags(Qt::ItemIsEnabled);
+				parent->setExpanded(true);
+			}
+			QTreeWidgetItem* item = new QTreeWidgetItem(parent, {QString::fromStdString(m_challenges[i].name)});
+			item->setData(0, Qt::UserRole, static_cast<int>(i));
+			if (!first)
+				first = item;
+		}
+	}
+	m_challenge_list->expandAll();
+	QString status = m_challenges.empty() ? tr("No challenges found in %1").arg(QString::fromStdString(Challenges::Folder())) :
+	                                        tr("%1 challenges.").arg(m_challenges.size());
+	for (const std::string& p : problems)
+		status += QStringLiteral("\n") + QString::fromStdString(p);
+	m_challenge_errors->setText(status);
+	if (first)
+		first->setSelected(true);
+	else
+		onChallengeSelected();
+}
+
+void RollbackLauncher::onChallengeSelected()
+{
+	const QList<QTreeWidgetItem*> sel = m_challenge_list->selectedItems();
+	const int index = sel.isEmpty() ? -1 : sel.first()->data(0, Qt::UserRole).toInt();
+	if (index < 0 || index >= static_cast<int>(m_challenges.size()))
+	{
+		m_challenge_info->setText(QString());
+		m_challenge_start->setEnabled(false);
+		return;
+	}
+	const Challenges::Challenge& c = m_challenges[static_cast<size_t>(index)];
+	QStringList steps;
+	for (const Challenges::Step& st : c.steps)
+		steps << ChallengeInputText(st.input).toHtmlEscaped();
+	const QString stars = (c.difficulty > 0) ? QString(c.difficulty, QChar(0x2605)) + QString(5 - c.difficulty, QChar(0x2606)) : QString();
+	m_challenge_info->setText(
+		QStringLiteral("<div style='font-size:20px; font-weight:700; color:#f3e7c4'>%1</div>"
+					   "<div style='color:#c8a24a; letter-spacing:2px'>%2 &nbsp; %3</div><br>"
+					   "<div style='color:#cfc6b8'>%4</div><br>"
+					   "<div style='font-size:20px; color:#ffffff'>%5</div><br>"
+					   "<div style='color:#a99f93; font-size:11px'>%6 steps &nbsp;&middot;&nbsp; %7</div>")
+			.arg(QString::fromStdString(c.name).toHtmlEscaped(), QString::fromStdString(c.character).toHtmlEscaped(), stars,
+				QString::fromStdString(c.description).toHtmlEscaped(), steps.join(QStringLiteral(" &rsaquo; ")))
+			.arg(c.steps.size())
+			.arg(QString::fromStdString(c.file).toHtmlEscaped()));
+	m_challenge_start->setEnabled(!QtHost::IsVMValid());
+}
+
+void RollbackLauncher::onStartChallenge()
+{
+	const QList<QTreeWidgetItem*> sel = m_challenge_list->selectedItems();
+	const int index = sel.isEmpty() ? -1 : sel.first()->data(0, Qt::UserRole).toInt();
+	if (index < 0 || index >= static_cast<int>(m_challenges.size()) || QtHost::IsVMValid())
+		return;
+	const Challenges::Challenge& c = m_challenges[static_cast<size_t>(index)];
+	const std::string script = Challenges::BootScript(c);
+	if (script.empty())
+		return;
+	Challenges::SetPending(c);
+	if (!boot(std::string(), script.c_str()))
+		Challenges::ClearPending();
 }
 
 void RollbackLauncher::loadButtonLayout()
@@ -1213,6 +1364,7 @@ void RollbackLauncher::showAgain()
 	refreshStatus();
 	for (QPushButton* b : {m_host_button, m_join_button, m_practice_button, m_create_room_button})
 		b->setEnabled(true);
+	onChallengeSelected();
 	m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
 	show();
 	raise();
@@ -1543,7 +1695,8 @@ bool RollbackLauncher::boot(const std::string& netplay_spec, const char* shortcu
 	}
 
 	// Stays visible until the game runs (onVMStarted hides it). If the boot fails, the buttons come back.
-	for (QPushButton* b : {m_host_button, m_join_button, m_practice_button, m_create_room_button, m_join_room_button})
+	for (QPushButton* b : {m_host_button, m_join_button, m_practice_button, m_create_room_button, m_join_room_button,
+			 m_challenge_start})
 		b->setEnabled(false);
 	QTimer::singleShot(15000, this, [this]() {
 		if (!QtHost::IsVMValid() && isVisible())
