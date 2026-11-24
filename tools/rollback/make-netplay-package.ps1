@@ -214,6 +214,8 @@ if ($Update) {
     New-Item -ItemType Directory -Force (Join-Path $upd 'source') | Out-Null
     Copy-Item (Join-Path $out $exeName), (Join-Path $out 'README.txt') -Destination $upd
     Copy-Item (Join-Path $out 'source\*') -Destination (Join-Path $upd 'source')
+    # The shipped challenges (own files in that folder keep their names and stay).
+    Copy-Item (Join-Path $out 'challenges') -Destination (Join-Path $upd 'challenges') -Recurse
     @(
         'Patch for an existing Mawarunco (Fate/unlimited codes netplay) folder.',
         '',
