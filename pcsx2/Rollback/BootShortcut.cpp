@@ -153,6 +153,32 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 		if (c == ';' || c == '\t' || c == '\n' || c == '\r')
 			c = ' ';
 	}
+	// Repetition for long test scripts (the command line is limited): "[ steps ]*N" repeats the steps N times
+	// (not nested).
+	for (size_t open; (open = normalized.find('[')) != std::string::npos;)
+	{
+		const size_t close = normalized.find("]*", open);
+		if (close == std::string::npos)
+		{
+			Error::SetString(error, "Boot shortcut: '[' without ']*N'");
+			return false;
+		}
+		size_t end = close + 2;
+		while (end < normalized.size() && normalized[end] >= '0' && normalized[end] <= '9')
+			end++;
+		const std::optional<u32> count = StringUtil::FromChars<u32>(std::string_view(normalized).substr(close + 2, end - close - 2));
+		if (!count.has_value() || *count == 0 || *count > 10000)
+		{
+			Error::SetString(error, "Boot shortcut: bad repeat count after ']*'");
+			return false;
+		}
+		const std::string body = " " + normalized.substr(open + 1, close - open - 1) + " ";
+		std::string expanded;
+		expanded.reserve(body.size() * *count);
+		for (u32 i = 0; i < *count; i++)
+			expanded += body;
+		normalized = normalized.substr(0, open) + expanded + normalized.substr(end);
+	}
 
 	for (const std::string_view token : StringUtil::SplitString(normalized, ' ', true))
 	{
