@@ -582,32 +582,47 @@ namespace Challenges
 		return guess;
 	}
 
-	/// True if player 1 faces right on screen. The stage's world axis can point either way relative to the
-	/// camera (practice: P1 starts on the left at x = +1; missions: the other way), so the screen direction of
-	/// +x is learned from player 1's own walking: holding right or left on the ground for a few frames shows
-	/// which way x grows. Until then P1 is taken to be on the left (where every round starts).
+	/// True if player 1 faces right on screen. Fighter + 0x484 is the facing angle in the world (-0x4000:
+	/// towards -x, +0x4000: towards +x; it turns with the game's own side switch). The stage's world x axis
+	/// can point either way relative to the camera (practice: P1 starts on the left at x = +1; missions:
+	/// the other way), so the screen direction of +x is taken from the start (P1 on the left) and corrected
+	/// from player 1 walking: on the ground, holding only left or right, no button pressed for a while
+	/// (moves can travel against the held direction), moving at walking speed for several frames.
+	static constexpr u32 FIGHTER_ANGLE = 0x484;
 	static float s_right_sign = 0.0f; // +1: screen right is +x, -1: -x, 0: not known yet
 	static float s_facing_prev_x = 0.0f;
 	static int s_facing_votes = 0;
+	static u32 s_facing_quiet = 0;    // frames since the last button press
+	static u16 s_facing_prev_pressed = 0;
 	static bool FacingRight(u32 p1, u32 p2, u16 pressed, bool air)
 	{
 		const float x1 = ReadEEFloat(p1 + FIGHTER_X), x2 = ReadEEFloat(p2 + FIGHTER_X);
 		if (s_right_sign == 0.0f)
+		{
 			s_right_sign = (x2 >= x1) ? 1.0f : -1.0f;
+			s_facing_prev_x = x1;
+			s_facing_votes = 0;
+			s_facing_quiet = 0;
+		}
+		const u16 buttons = pressed & 0x0fff; // all but the d-pad
+		s_facing_quiet = (buttons & ~s_facing_prev_pressed) ? 0 : s_facing_quiet + 1;
+		s_facing_prev_pressed = buttons;
 		const bool right = (pressed & (1u << 13)) != 0, left = (pressed & (1u << 15)) != 0;
 		const float dx = x1 - s_facing_prev_x;
 		s_facing_prev_x = x1;
-		if (!air && right != left && std::fabs(dx) > 0.001f && std::fabs(dx) < 0.5f)
+		if (!air && right != left && s_facing_quiet >= 40 && std::fabs(dx) > 0.003f && std::fabs(dx) < 0.08f)
 		{
 			const float sign = ((dx > 0.0f) == right) ? 1.0f : -1.0f;
 			s_facing_votes = (sign == s_right_sign) ? 0 : s_facing_votes + 1;
-			if (s_facing_votes >= 4)
+			if (s_facing_votes >= 8)
 			{
 				s_right_sign = sign;
 				s_facing_votes = 0;
 			}
 		}
-		return (x2 - x1) * s_right_sign >= 0.0f;
+		const s32 angle = static_cast<s32>(memRead32(p1 + FIGHTER_ANGLE));
+		const float world = (angle < 0) ? -1.0f : 1.0f;
+		return world == s_right_sign;
 	}
 
 	/// One frame of the recording mission: keeps the inputs, follows player 1's hit history.
@@ -757,7 +772,7 @@ namespace Challenges
 	static std::optional<MoveEvent> s_ml_event;
 	static u64 s_ml_last_press = 0;
 
-	static constexpr u64 ML_LOOKBACK = 30;  // frames of directions before a press
+	static constexpr u64 ML_LOOKBACK = 50;  // frames of directions before a press (236236 fits)
 	static constexpr u64 ML_OPEN = 45;      // frames a press collects hits
 
 	static std::string CharacterName(u32 id)
