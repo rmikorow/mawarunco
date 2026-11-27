@@ -505,7 +505,14 @@ void BootShortcut::OnInputPolled()
 		}
 		if (step.kind == StepKind::Challenge)
 		{
-			if (!step.text.empty())
+			if (step.text.starts_with("record:"))
+			{
+				// Tests: record combos in the character's combination mission.
+				std::string who = step.text.substr(7);
+				std::replace(who.begin(), who.end(), '_', ' ');
+				Challenges::StartRecording(Challenges::FindCharacter(who));
+			}
+			else if (!step.text.empty())
 			{
 				// Tests: the N-th challenge of the character from the challenges folder ('_' for spaces).
 				const size_t colon = step.text.rfind(':');

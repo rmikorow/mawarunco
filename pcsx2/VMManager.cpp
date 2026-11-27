@@ -3074,7 +3074,10 @@ void VMManager::Internal::PollInputOnCPUThread()
 	// Rollback self-test: snapshots, restores and input replay happen here, at a fixed point of the vsync.
 	// Rollback: netplay owns the frame boundary while active, the self-test only runs without it.
 	if (BootShortcut::IsRunning())
+	{
 		BootShortcut::OnInputPolled();
+		Challenges::OnScriptedFrame(); // tests: record a combo played by the script
+	}
 	else if (Netplay::IsActive())
 		Netplay::OnInputPolled();
 	else if (LatencyTest::IsActive())

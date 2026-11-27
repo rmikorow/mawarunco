@@ -23,6 +23,18 @@
 //           - input: 5M          # numpad notation shown on the combo bar
 //             id: 145            # move ID the game checks (optional for known moves)
 //
+// A file may instead hold a flat list, each entry naming its character (recorded.yaml uses this form):
+//
+//   version: 1
+//   challenges:
+//     - character: Saber
+//       name: My combo
+//       steps: [...]
+//
+// Recording: the last entry of the mission select list ("Record a new challenge") starts the combination
+// mission with a step that never matches. Every combo of 2+ hits is appended to recorded.yaml with the move
+// IDs from the hit history and the notation guessed from the inputs (button press, motion, facing, air).
+//
 // A challenge runs in the character's "Combination 1" mission: a small routine in the game's step setter
 // (FUN_0037c9b0) gives the mission's condition the challenge's move IDs, so the game itself checks the
 // combo and shows success. The combo bar is drawn by Mawarunco over the game's own bar.
@@ -84,8 +96,13 @@ namespace Challenges
 
 	/// Called at the input poll point (offline). CPU thread.
 	void OnInputPolled();
+	/// Called after a boot shortcut set the frame's input: records combos (tests). CPU thread.
+	void OnScriptedFrame();
 	/// True while challenge mode feeds the game's input (mission select screen).
 	bool OwnsInput();
+
+	/// Recording without challenge mode (tests): the next "Combination 1" mission of the character records combos.
+	void StartRecording(const std::string& character);
 
 	/// The challenge the next boot runs (copied). Cleared when the VM shuts down.
 	void SetPending(const Challenge& challenge);

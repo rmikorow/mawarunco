@@ -3,10 +3,13 @@
 
 #include "Rollback/Challenges.h"
 #include "Rollback/BootShortcut.h"
+#include "Rollback/FucButtons.h"
 #include "Rollback/Rollback.h"
 #include "SIO/Pad/PadTypes.h"
 
 #include "Config.h"
+#include "Host.h"
+#include "IconsFontAwesome.h"
 #include "GS/GS.h"
 #include "ImGui/ImGuiManager.h"
 #include "Memory.h"
@@ -22,6 +25,10 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <ctime>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -90,6 +97,33 @@ namespace Challenges
 	static std::vector<size_t> s_list;   // indices into s_all for the current character
 	static size_t s_cursor = 0;
 	static bool s_on_select = false;     // mission select screen seen in the last poll
+
+	// Recording (guarded by s_mutex unless noted): "Record a new challenge" on the mission select screen
+	// starts the combo mission with a step that never matches; every combo of 2+ hits is then saved.
+	static constexpr size_t RECORD_ENTRY = static_cast<size_t>(-1); // list entry for recording
+	static constexpr u32 FIGHTER_SLOTS = 0x51c874;  // 10 fighter pointers, 8 bytes apart; fighter +4 = port
+	static constexpr u32 FIGHTER_X = 0x460;          // position (float x, y)
+	static constexpr u32 FIGHTER_HISTORY = 0x560;    // hit history: 24 move IDs, newest first, -1 = empty
+	static constexpr u32 NEVER_MATCHES = 0xffff;
+	static constexpr u32 P1_FIGHTER = 0x5240b4;      // pointer to player 1's fighter
+	static constexpr u32 MISSION_STATE = 0x51d9a8;   // bit 2: the mission no longer counts successes
+	static constexpr u32 SUCCESS_COUNT = 0x51d9c0;   // successes of the mission
+	static bool s_recording = false;
+	static std::string s_rec_character;
+	static std::vector<Step> s_rec_live;   // the combo in progress
+	static std::string s_rec_message;      // last saved combo, shown on the bar
+	static std::chrono::steady_clock::time_point s_rec_message_time;
+	static bool s_reload = false;          // CPU thread: re-read the folder when back on the select screen
+	struct RecFrame
+	{
+		u16 pressed = 0;     // PS2 button bits (set = pressed)
+		bool right = true;   // player 1 faces right
+		bool air = false;    // player 1 is in the air
+	};
+	static std::array<RecFrame, 64> s_rec_ring;  // CPU thread
+	static u64 s_rec_frame = 0;                  // CPU thread: frames recorded
+	static u64 s_rec_used = 0;                   // CPU thread: first frame a new button press may come from
+	static u32 s_rec_count = 0;                  // CPU thread: history entries seen
 
 	// Input state (CPU thread only).
 	static bool s_injecting = false;
@@ -185,110 +219,135 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 			problem({}, error.GetDescription());
 			continue;
 		}
-		const ryml::ConstNodeRef root = tree->crootref();
-		if (!root.is_map() || !root.has_child("characters") || !root["characters"].is_map())
-		{
-			problem({}, "expected 'characters:' with one entry per character");
-			continue;
-		}
-		for (const ryml::ConstNodeRef chr : root["characters"].children())
-		{
-			const std::string chr_key(chr.key().str, chr.key().len);
-			const std::string character = FindCharacter(chr_key);
-			if (character.empty())
+		// One challenge (a map with name, description, difficulty, steps).
+		auto parse_one = [&](const ryml::ConstNodeRef ch, const std::string& character, int index) {
+			Challenge c;
+			c.character = character;
+			c.file = file;
+			auto str = [&](const char* key) {
+				if (!ch.is_map() || !ch.has_child(ryml::to_csubstr(key)) || !ch[ryml::to_csubstr(key)].has_val())
+					return std::string();
+				const ryml::csubstr v = ch[ryml::to_csubstr(key)].val();
+				return std::string(v.str, v.len);
+			};
+			c.name = str("name");
+			if (c.name.empty())
+				c.name = fmt::format("Combo {}", index);
+			const std::string where = fmt::format("{} / {}", character, c.name);
+			c.description = str("description");
+			if (const std::string d = str("difficulty"); !d.empty())
+				c.difficulty = std::clamp(StringUtil::FromChars<int>(d).value_or(0), 0, 5);
+			if (!ch.is_map() || !ch.has_child("steps") || !ch["steps"].is_seq())
 			{
-				problem(chr_key, "unknown character");
-				continue;
+				problem(where, "expected 'steps:' with a list of steps");
+				return;
 			}
-			if (!chr.is_seq())
+			bool ok = true;
+			int step_no = 0;
+			for (const ryml::ConstNodeRef st : ch["steps"].children())
 			{
-				problem(chr_key, "expected a list of challenges (lines starting with '- name:')");
-				continue;
-			}
-			int index = 0;
-			for (const ryml::ConstNodeRef ch : chr.children())
-			{
-				index++;
-				Challenge c;
-				c.character = character;
-				c.file = file;
-				auto str = [&](const char* key) {
-					if (!ch.is_map() || !ch.has_child(ryml::to_csubstr(key)) || !ch[ryml::to_csubstr(key)].has_val())
+				step_no++;
+				Step step;
+				auto field = [&](const char* key) {
+					if (!st.is_map() || !st.has_child(ryml::to_csubstr(key)) || !st[ryml::to_csubstr(key)].has_val())
 						return std::string();
-					const ryml::csubstr v = ch[ryml::to_csubstr(key)].val();
+					const ryml::csubstr v = st[ryml::to_csubstr(key)].val();
 					return std::string(v.str, v.len);
 				};
-				c.name = str("name");
-				if (c.name.empty())
-					c.name = fmt::format("Combo {}", index);
-				const std::string where = fmt::format("{} / {}", character, c.name);
-				c.description = str("description");
-				if (const std::string d = str("difficulty"); !d.empty())
-					c.difficulty = std::clamp(StringUtil::FromChars<int>(d).value_or(0), 0, 5);
-				if (!ch.is_map() || !ch.has_child("steps") || !ch["steps"].is_seq())
+				step.input = field("input");
+				Notation n;
+				if (!ParseInput(step.input, &n))
 				{
-					problem(where, "expected 'steps:' with a list of steps");
-					continue;
+					problem(where, fmt::format("step {}: input '{}' is not numpad notation like 5M, 2H, 236L or j.H",
+									   step_no, step.input));
+					ok = false;
+					break;
 				}
-				bool ok = true;
-				int step_no = 0;
-				for (const ryml::ConstNodeRef st : ch["steps"].children())
+				if (const std::string id = field("id"); !id.empty())
 				{
-					step_no++;
-					Step step;
-					auto field = [&](const char* key) {
-						if (!st.is_map() || !st.has_child(ryml::to_csubstr(key)) || !st[ryml::to_csubstr(key)].has_val())
-							return std::string();
-						const ryml::csubstr v = st[ryml::to_csubstr(key)].val();
-						return std::string(v.str, v.len);
-					};
-					step.input = field("input");
-					Notation n;
-					if (!ParseInput(step.input, &n))
+					const std::optional<u32> v = StringUtil::FromChars<u32>(id);
+					if (!v.has_value() || *v == 0 || *v > 0xffff)
 					{
-						problem(where, fmt::format("step {}: input '{}' is not numpad notation like 5M, 2H, 236L or j.H",
+						problem(where, fmt::format("step {}: id '{}' is not a move ID", step_no, id));
+						ok = false;
+						break;
+					}
+					step.id = *v;
+				}
+				else
+				{
+					const std::string key = fmt::format("{}{}{}", n.jump ? "j." : "",
+						n.directions.empty() ? std::string("5") : n.directions, n.button);
+					for (const auto& k : s_known_ids)
+					{
+						if (key == k.input)
+							step.id = k.id;
+					}
+					if (step.id == 0)
+					{
+						problem(where, fmt::format("step {}: '{}' needs an id (move ID; record the combo to get it)",
 										   step_no, step.input));
 						ok = false;
 						break;
 					}
-					if (const std::string id = field("id"); !id.empty())
-					{
-						const std::optional<u32> v = StringUtil::FromChars<u32>(id);
-						if (!v.has_value() || *v == 0 || *v > 0xffff)
-						{
-							problem(where, fmt::format("step {}: id '{}' is not a move ID", step_no, id));
-							ok = false;
-							break;
-						}
-						step.id = *v;
-					}
-					else
-					{
-						const std::string key = fmt::format("{}{}{}", n.jump ? "j." : "",
-							n.directions.empty() ? std::string("5") : n.directions, n.button);
-						for (const auto& k : s_known_ids)
-						{
-							if (key == k.input)
-								step.id = k.id;
-						}
-						if (step.id == 0)
-						{
-							problem(where, fmt::format("step {}: '{}' needs an id (move ID; record the combo to get it)",
-											   step_no, step.input));
-							ok = false;
-							break;
-						}
-					}
-					c.steps.push_back(std::move(step));
 				}
-				if (!ok)
-					continue;
-				if (c.steps.empty() || c.steps.size() > MAX_STEPS)
+				c.steps.push_back(std::move(step));
+			}
+			if (!ok)
+				return;
+			if (c.steps.empty() || c.steps.size() > MAX_STEPS)
+			{
+				problem(where, fmt::format("a challenge has 1 to {} steps", MAX_STEPS));
+				return;
+			}
+			result.push_back(std::move(c));
+		};
+		const ryml::ConstNodeRef root = tree->crootref();
+		const bool by_character = root.is_map() && root.has_child("characters") && root["characters"].is_map();
+		const bool flat = root.is_map() && root.has_child("challenges") && root["challenges"].is_seq();
+		if (!by_character && !flat)
+		{
+			problem({}, "expected 'characters:' with one entry per character (or 'challenges:' with a list)");
+			continue;
+		}
+		if (by_character)
+		{
+			for (const ryml::ConstNodeRef chr : root["characters"].children())
+			{
+				const std::string chr_key(chr.key().str, chr.key().len);
+				const std::string character = FindCharacter(chr_key);
+				if (character.empty())
 				{
-					problem(where, fmt::format("a challenge has 1 to {} steps", MAX_STEPS));
+					problem(chr_key, "unknown character");
 					continue;
 				}
-				result.push_back(std::move(c));
+				if (!chr.is_seq())
+				{
+					problem(chr_key, "expected a list of challenges (lines starting with '- name:')");
+					continue;
+				}
+				int index = 0;
+				for (const ryml::ConstNodeRef ch : chr.children())
+					parse_one(ch, character, ++index);
+			}
+		}
+		if (flat)
+		{
+			// Flat form (recorded.yaml): every entry names its character.
+			int index = 0;
+			for (const ryml::ConstNodeRef ch : root["challenges"].children())
+			{
+				index++;
+				std::string who;
+				if (ch.is_map() && ch.has_child("character") && ch["character"].has_val())
+					who.assign(ch["character"].val().str, ch["character"].val().len);
+				const std::string character = FindCharacter(who);
+				if (character.empty())
+				{
+					problem(fmt::format("entry {}", index), fmt::format("unknown character '{}'", who));
+					continue;
+				}
+				parse_one(ch, character, index);
 			}
 		}
 	}
@@ -329,6 +388,8 @@ void Challenges::SetMode(std::vector<Challenge> all, const Challenge& start)
 	s_list.clear();
 	s_cursor = 0;
 	s_mode = true;
+	s_recording = false;
+	s_rec_live.clear();
 	s_pending_set = false;
 	s_installed = false;
 }
@@ -340,6 +401,286 @@ void Challenges::ClearMode()
 	s_all.clear();
 	s_list.clear();
 	s_on_select = false;
+	s_recording = false;
+	s_rec_live.clear();
+}
+
+void Challenges::StartRecording(const std::string& character)
+{
+	Challenge rec;
+	rec.character = character;
+	rec.name = "Recording";
+	rec.steps.push_back(Step{"5M", NEVER_MATCHES});
+	SetPending(rec);
+	std::unique_lock lock(s_mutex);
+	s_recording = true;
+	s_rec_character = character;
+	s_rec_live.clear();
+}
+
+namespace Challenges
+{
+	static float ReadEEFloat(u32 addr)
+	{
+		return std::bit_cast<float>(memRead32(addr));
+	}
+
+	/// Numpad digit of the directions held in a recorded frame, relative to where player 1 faces.
+	static int Numpad(const RecFrame& f)
+	{
+		const bool up = f.pressed & (1u << 12), down = f.pressed & (1u << 14);
+		const bool right = f.pressed & (1u << 13), left = f.pressed & (1u << 15);
+		const bool fwd = f.right ? right : left, back = f.right ? left : right;
+		const int v = up ? 1 : (down ? -1 : 0);
+		const int h = fwd ? 1 : (back ? -1 : 0);
+		return 5 + h + 3 * v;
+	}
+
+	/// Notation for the hit that just appeared: the newest attack button press not used yet, the motion before
+	/// it and whether player 1 was in the air. A hit without a new press (a multi-hit move) repeats the last.
+	static std::string GuessInput(const std::vector<Step>& live)
+	{
+		static constexpr u8 bits[FucButtons::NUM_BUTTONS] = {7, 4, 5, 6, 2, 0, 3, 1}; // square .. R2
+		static constexpr char letters[3] = {'L', 'M', 'H'};
+		const FucButtons::Layout& layout = FucButtons::GetLocal();
+		u16 masks[3] = {};
+		for (u32 a = 0; a < 3; a++)
+		{
+			const u32 b = FucButtons::ButtonForAction(layout, a + 1);
+			masks[a] = (b < FucButtons::NUM_BUTTONS) ? static_cast<u16>(1u << bits[b]) : 0;
+		}
+		u64 press = UINT64_MAX;
+		char letter = 0;
+		for (u64 back = 0; back < 45 && back < s_rec_frame; back++)
+		{
+			const u64 f = s_rec_frame - 1 - back;
+			if (f < s_rec_used)
+				break;
+			const u16 cur = s_rec_ring[f % s_rec_ring.size()].pressed;
+			const u16 prev = (f > 0) ? s_rec_ring[(f - 1) % s_rec_ring.size()].pressed : 0;
+			for (u32 a = 0; a < 3; a++)
+			{
+				if (masks[a] && (cur & masks[a]) && !(prev & masks[a]))
+				{
+					press = f;
+					letter = letters[a];
+				}
+			}
+			if (press != UINT64_MAX)
+				break;
+		}
+		if (press == UINT64_MAX)
+			return live.empty() ? std::string("5M") : live.back().input;
+		s_rec_used = press + 1;
+
+		// Directions of the frames before the press, repeats removed.
+		std::string seq;
+		const u64 first = (press >= 18) ? press - 18 : 0;
+		for (u64 f = first; f <= press; f++)
+		{
+			const char d = static_cast<char>('0' + Numpad(s_rec_ring[f % s_rec_ring.size()]));
+			if (seq.empty() || seq.back() != d)
+				seq += d;
+		}
+		std::string motion;
+		for (const char* m : {"41236", "63214", "623", "236", "214", "421", "22"})
+		{
+			size_t pos = 0;
+			for (const char c : seq)
+			{
+				if (m[pos] == c && ++pos == std::strlen(m))
+					break;
+			}
+			if (m[pos] == '\0')
+			{
+				motion = m;
+				break;
+			}
+		}
+		const RecFrame& at = s_rec_ring[press % s_rec_ring.size()];
+		const int digit = Numpad(at);
+		std::string dirs = !motion.empty() ? motion : (digit == 5 ? std::string(at.air ? "" : "5") : std::string(1, static_cast<char>('0' + digit)));
+		return fmt::format("{}{}{}", at.air ? "j." : "", dirs, letter);
+	}
+
+	static void SaveRecording(const std::string& character, const std::vector<Step>& steps)
+	{
+		const std::string folder = Folder();
+		FileSystem::EnsureDirectoryExists(folder.c_str(), false);
+		const std::string path = Path::Combine(folder, "recorded.yaml");
+		std::string text;
+		if (!FileSystem::FileExists(path.c_str()))
+		{
+			text = "# Combos recorded in Mawarunco (mission select: \"Record a new challenge\").\n"
+			       "# Rename them, add a description and difficulty, or fix an input; the ids are what the game checks.\n"
+			       "version: 1\nchallenges:\n";
+		}
+		const std::time_t now = std::time(nullptr);
+		std::tm tm = {};
+#ifdef _WIN32
+		localtime_s(&tm, &now);
+#else
+		localtime_r(&now, &tm);
+#endif
+		char stamp[32];
+		std::strftime(stamp, sizeof(stamp), "%m-%d %Hh%Mm%Ss", &tm);
+		text += fmt::format("  - character: {}\n    name: Recorded {}\n    description: Recorded combo, {} hits\n    steps:\n",
+			character, stamp, steps.size());
+		std::string shown;
+		for (const Step& st : steps)
+		{
+			text += fmt::format("      - input: {}\n        id: {}\n", st.input, st.id);
+			shown += (shown.empty() ? "" : " ") + st.input;
+		}
+		std::FILE* fp = FileSystem::OpenCFile(path.c_str(), "ab");
+		if (!fp)
+		{
+			Host::AddIconOSDMessage("ChallengeRecord", ICON_FA_TRIANGLE_EXCLAMATION, "Challenge: cannot write recorded.yaml.", 6.0f);
+			return;
+		}
+		std::fwrite(text.data(), 1, text.size(), fp);
+		std::fclose(fp);
+		Console.WriteLn(fmt::format("Challenge: recorded {} ({} hits): {}", character, steps.size(), shown));
+		Host::AddIconOSDMessage("ChallengeRecord", ICON_FA_FLOPPY_DISK,
+			fmt::format("Challenge saved: {} hits ({}). It is in the list on the mission select screen.", steps.size(), shown), 6.0f);
+		std::unique_lock lock(s_mutex);
+		s_rec_message = fmt::format("SAVED  {} hits", steps.size());
+		s_rec_message_time = std::chrono::steady_clock::now();
+	}
+
+	/// One frame of the recording mission: keeps the inputs, follows player 1's hit history.
+	static void RecordFrame()
+	{
+		u32 p1 = 0, p2 = 0;
+		for (u32 i = 0; i < 10; i++)
+		{
+			const u32 f = memRead32(FIGHTER_SLOTS + i * 8);
+			if (!f)
+				continue;
+			const u32 port = memRead32(f + 4);
+			if (port == 0 && !p1)
+				p1 = f;
+			else if (port == 1 && !p2)
+				p2 = f;
+		}
+		if (!p1 || !p2)
+			return;
+		// What the game sees: the injected input while a boot shortcut drives the game, else the controller.
+		const Rollback::PadInput in = Rollback::IsInputInjectionActive() ? Rollback::GetInput(0) : Rollback::CaptureLocalInput(0);
+		RecFrame rf;
+		rf.pressed = static_cast<u16>(~in.buttons);
+		static constexpr int STICK = 64; // left stick counts as a direction beyond this deflection
+		if (in.lx < Pad::ANALOG_NEUTRAL_POSITION - STICK)
+			rf.pressed |= 1u << 15;
+		if (in.lx > Pad::ANALOG_NEUTRAL_POSITION + STICK)
+			rf.pressed |= 1u << 13;
+		if (in.ly < Pad::ANALOG_NEUTRAL_POSITION - STICK)
+			rf.pressed |= 1u << 12;
+		if (in.ly > Pad::ANALOG_NEUTRAL_POSITION + STICK)
+			rf.pressed |= 1u << 14;
+		rf.right = ReadEEFloat(p1 + FIGHTER_X) <= ReadEEFloat(p2 + FIGHTER_X);
+		rf.air = std::fabs(ReadEEFloat(p1 + FIGHTER_X + 4)) > 0.02f;
+		s_rec_ring[s_rec_frame % s_rec_ring.size()] = rf;
+		s_rec_frame++;
+
+		u32 hist[MAX_STEPS];
+		u32 count = 0;
+		for (u32 i = 0; i < MAX_STEPS; i++)
+		{
+			hist[i] = memRead32(p1 + FIGHTER_HISTORY + i * 4);
+			if (count == i && static_cast<s32>(hist[i]) >= 0)
+				count++;
+		}
+		std::vector<Step> live;
+		std::string character;
+		{
+			std::unique_lock lock(s_mutex);
+			live = s_rec_live;
+			character = s_rec_character;
+		}
+		bool changed = false;
+		if (count > s_rec_count)
+		{
+			for (int j = static_cast<int>(count - s_rec_count) - 1; j >= 0; j--)
+				live.push_back(Step{GuessInput(live), hist[j]});
+			changed = true;
+		}
+		else if (count < s_rec_count)
+		{
+			// The combo ended (the game clears the history): keep it if it had at least two hits.
+			if (live.size() >= 2)
+				SaveRecording(character, live);
+			if (live.size() >= 2)
+				s_reload = true;
+			live.clear();
+			for (int j = static_cast<int>(count) - 1; j >= 0; j--)
+				live.push_back(Step{GuessInput(live), hist[j]});
+			changed = true;
+		}
+		s_rec_count = count;
+		if (changed)
+		{
+			std::unique_lock lock(s_mutex);
+			s_rec_live = std::move(live);
+		}
+	}
+} // namespace Challenges
+
+namespace Challenges
+{
+	/// The game clears a combination only if, while the last hit is in the history, the fighter's current move
+	/// (+0x200) is already the last step; for a combo that ends in a middle stage of a special (Saber's 236M
+	/// stage 2) that never happens. So Mawarunco clears it as soon as the history holds exactly the steps, the
+	/// way FUN_0037c170 does: success count + 1, condition flag 2, hit count + 1 and done when it reaches the target.
+	static void CheckClear()
+	{
+		bool active;
+		{
+			std::unique_lock lock(s_mutex);
+			active = s_pending_set && s_installed && !s_recording;
+		}
+		if (!active || memRead32(COND0_CHECK) != COMBINATION_CHECK || (memRead32(COND0) & 3) != 0 ||
+			(memRead32(MISSION_STATE) & 2) != 0)
+			return;
+		u32 steps = 0;
+		for (u32 i = 0; i < MAX_STEPS; i++)
+			steps += (memRead32(COND0 + 0x14 + i * 4) != 0) ? 1 : 0;
+		const u32 fighter = memRead32(P1_FIGHTER);
+		if (steps == 0 || !fighter || memRead32(PROGRESS) != steps)
+			return;
+		u32 hits = 0;
+		for (u32 i = 0; i < MAX_STEPS; i++)
+			hits += (static_cast<s32>(memRead32(fighter + FIGHTER_HISTORY + i * 4)) >= 0) ? 1 : 0;
+		if (hits != steps)
+			return;
+		memWrite32(SUCCESS_COUNT, memRead32(SUCCESS_COUNT) + 1);
+		u32 flags = memRead32(COND0) | 2;
+		const s32 target = static_cast<s32>(memRead32(COND0 + 0x10));
+		const s32 count = static_cast<s32>(memRead32(COND0 + 0x0c)) + 1;
+		if (target >= 0)
+		{
+			memWrite32(COND0 + 0x0c, static_cast<u32>(count));
+			if (count >= target)
+				flags |= 1;
+		}
+		memWrite32(COND0, flags);
+		Console.WriteLn("Challenge: cleared.");
+	}
+} // namespace Challenges
+
+void Challenges::OnScriptedFrame()
+{
+	bool recording;
+	{
+		std::unique_lock lock(s_mutex);
+		recording = s_recording && !s_mode;
+	}
+	if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
+	{
+		if (recording)
+			RecordFrame();
+		CheckClear();
+	}
 }
 
 bool Challenges::OwnsInput()
@@ -357,16 +698,34 @@ void Challenges::OnInputPolled()
 	const bool on_select = mode && memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 14;
 	if (!on_select && s_sequence < 0)
 	{
+		bool recording;
 		{
 			std::unique_lock lock(s_mutex);
 			s_on_select = false;
+			recording = s_recording;
 		}
 		if (s_injecting)
 		{
 			Rollback::EndInputInjection();
 			s_injecting = false;
 		}
+		if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
+		{
+			if (recording)
+				RecordFrame();
+			CheckClear();
+		}
 		return;
+	}
+	if (s_reload)
+	{
+		// Back from recording: the new challenges appear in the list.
+		s_reload = false;
+		std::vector<Challenge> all = LoadFolder(Folder(), nullptr);
+		std::unique_lock lock(s_mutex);
+		s_all = std::move(all);
+		s_list_character = 0;
+		s_recording = false;
 	}
 	if (!s_injecting)
 	{
@@ -426,7 +785,10 @@ void Challenges::OnInputPolled()
 					s_list.push_back(i);
 				}
 			}
+			if (!name.empty())
+				s_list.push_back(RECORD_ENTRY);
 			s_start_name.clear();
+			s_rec_character = name;
 		}
 		const size_t n = s_list.size();
 		if (n > 0)
@@ -435,8 +797,22 @@ void Challenges::OnInputPolled()
 				s_cursor = (s_cursor + n - 1) % n;
 			if (down)
 				s_cursor = (s_cursor + 1) % n;
-			if (start)
+			if (start && s_list[s_cursor] == RECORD_ENTRY)
+			{
+				// Recording: the combo mission with a step that never matches (it never ends by success).
+				Challenge rec;
+				rec.character = s_rec_character;
+				rec.name = "Recording";
+				rec.steps.push_back(Step{"5M", NEVER_MATCHES});
+				chosen = std::move(rec);
+				s_recording = true;
+				s_rec_live.clear();
+			}
+			else if (start)
+			{
 				chosen = s_all[s_list[s_cursor]];
+				s_recording = false;
+			}
 		}
 	}
 	if (chosen.has_value())
@@ -444,6 +820,8 @@ void Challenges::OnInputPolled()
 		SetPending(*chosen);
 		if (Install())
 			s_sequence = 0;
+		s_rec_frame = s_rec_used = 0;
+		s_rec_count = 0;
 	}
 
 	// The game sees everything except the list controls (and no character change with left/right).
@@ -516,6 +894,9 @@ void Challenges::OnShutdown()
 		s_injecting = false;
 	}
 	s_sequence = -1;
+	s_reload = false;
+	s_rec_frame = s_rec_used = 0;
+	s_rec_count = 0;
 }
 
 // ---- Combo bar ----
@@ -614,7 +995,21 @@ namespace Challenges
 		{
 			std::unique_lock lock(s_mutex);
 			for (const size_t i : s_list)
-				list.push_back(s_all[i]);
+			{
+				if (i == RECORD_ENTRY)
+				{
+					Challenge rec;
+					rec.character = s_rec_character;
+					rec.name = "+ Record a new challenge";
+					rec.description = "Play combos against the dummy. Every combo of 2 or more hits is saved to "
+					                  "challenges/recorded.yaml. Leave the mission from the pause menu to come back here.";
+					list.push_back(std::move(rec));
+				}
+				else
+				{
+					list.push_back(s_all[i]);
+				}
+			}
 			cursor = s_cursor;
 		}
 		ImDrawList* dl = ImGui::GetBackgroundDrawList();
@@ -639,7 +1034,7 @@ namespace Challenges
 		else
 		{
 			const size_t n = list.size();
-			const std::string header = fmt::format("CHALLENGE {} / {}", cursor + 1, n);
+			const std::string header = fmt::format("CHALLENGE {} / {}", cursor + 1, n > 0 ? n - 1 : 0);
 			text(235, 168, 16, gold, header);
 			if (n > 1)
 				text(250, 194, 18, grey, list[(cursor + n - 1) % n].name);
@@ -661,10 +1056,13 @@ namespace Challenges
 				stars += (i < c.difficulty) ? "\xE2\x98\x85" : "\xE2\x98\x86";
 			text(56, 400, 18, gold, c.difficulty > 0 ? fmt::format("{}   {}", c.character, stars) : c.character);
 			std::string desc = c.description.empty() ? std::string("Land the combo shown below.") : c.description;
-			if (desc.size() > 70)
+			for (size_t line_start = 0; desc.size() - line_start > 70;)
 			{
-				const size_t cut = desc.rfind(' ', 70);
-				desc.insert(cut == std::string::npos ? 70 : cut, "\n");
+				size_t cut = desc.rfind(' ', line_start + 70);
+				if (cut == std::string::npos || cut <= line_start)
+					cut = line_start + 70;
+				desc[cut] = '\n';
+				line_start = cut + 1;
 			}
 			text(56, 426, 17, cream, desc);
 			DrawCombo(dl, X(56), Y(500), h * (30.0f / 620.0f), c.steps, 0, false);
@@ -698,6 +1096,39 @@ void Challenges::DrawOverlay()
 	}
 	if (!have_challenge)
 		return;
+
+	bool recording;
+	std::vector<Step> live;
+	std::string message;
+	{
+		std::unique_lock lock(s_mutex);
+		recording = s_recording;
+		live = s_rec_live;
+		if (std::chrono::steady_clock::now() - s_rec_message_time < std::chrono::seconds(4))
+			message = s_rec_message;
+	}
+	if (recording)
+	{
+		if (ReadEE32(GAME_MODE) != 8 || ReadEE32(SCENE) != 12 || !(ReadEE32(GAME_FLAGS) & 0x10))
+			return;
+		const float top = y0 + h * (31.0f / 620.0f);
+		const float bottom = y0 + h * (58.0f / 620.0f);
+		const float bh = bottom - top;
+		const float cy = top + bh * 0.5f;
+		ImDrawList* dl = ImGui::GetBackgroundDrawList();
+		dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(0, 0, 0, 255));
+		ImFont* font = ImGui::GetFont();
+		const float fs = bh * 0.55f;
+		dl->AddCircleFilled(ImVec2(x0 + bh * 0.6f, cy), bh * 0.22f, IM_COL32(230, 40, 50, 255));
+		dl->AddText(font, fs, ImVec2(x0 + bh * 1.0f, cy - fs * 0.6f), IM_COL32(230, 40, 50, 255), "REC");
+		DrawCombo(dl, x0 + bh * 2.6f, cy, bh * 0.86f, live, 0, false);
+		if (!message.empty())
+		{
+			const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, message.c_str());
+			dl->AddText(font, fs, ImVec2(x1 - ts.x - bh * 0.4f, cy - ts.y * 0.5f), IM_COL32(120, 230, 120, 255), message.c_str());
+		}
+		return;
+	}
 
 	// Only while the challenge's mission runs and the game shows its own bar.
 	// (At success the game clears the "fight runs" flag; the bar stays and says CLEAR.)
