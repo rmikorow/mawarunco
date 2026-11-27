@@ -25,6 +25,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -120,10 +121,11 @@ namespace Challenges
 		bool right = true;   // player 1 faces right
 		bool air = false;    // player 1 is in the air
 	};
-	static std::array<RecFrame, 64> s_rec_ring;  // CPU thread
+	static std::array<RecFrame, 128> s_rec_ring; // CPU thread
 	static u64 s_rec_frame = 0;                  // CPU thread: frames recorded
 	static u64 s_rec_used = 0;                   // CPU thread: first frame a new button press may come from
 	static u32 s_rec_count = 0;                  // CPU thread: history entries seen
+	static std::vector<std::pair<u32, std::string>> s_rec_seen; // CPU thread: notation per move ID this session
 
 	// Input state (CPU thread only).
 	static bool s_injecting = false;
@@ -354,7 +356,7 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 	return result;
 }
 
-std::string Challenges::BootScript(const std::string& character)
+std::string Challenges::BootScript(const std::string& character, int menu_downs)
 {
 	const Character* chr = nullptr;
 	for (const Character& c : s_characters)
@@ -364,8 +366,8 @@ std::string Challenges::BootScript(const std::string& character)
 	}
 	if (!chr)
 		return {};
-	// Main menu -> MISSION (7 down) -> character select with the cursor on Saber.
-	std::string s = BootShortcut::MenuScript(7);
+	// Main menu -> MISSION (7 down; PRACTICE is 5) -> character select with the cursor on Saber.
+	std::string s = BootShortcut::MenuScript(menu_downs);
 	if (chr->row == 1)
 		s += " DOWN w40";
 	int presses = static_cast<int>(chr->col) - 3;
@@ -471,27 +473,32 @@ namespace Challenges
 		}
 		if (press == UINT64_MAX)
 			return live.empty() ? std::string("5M") : live.back().input;
+		// Directions only count from the previous attack press on (older ones belong to the previous move).
+		const u64 since = s_rec_used;
 		s_rec_used = press + 1;
 
-		// Directions of the frames before the press, repeats removed.
-		std::string seq;
-		const u64 first = (press >= 18) ? press - 18 : 0;
-		for (u64 f = first; f <= press; f++)
-		{
-			const char d = static_cast<char>('0' + Numpad(s_rec_ring[f % s_rec_ring.size()]));
-			if (seq.empty() || seq.back() != d)
-				seq += d;
-		}
+		// Motion: its digits in order in the frames before the press, the last one at most 8 frames before
+		// it, the whole motion within 15 frames (5-digit motions) or 20 frames (shorter ones).
+		const auto matches = [&](std::string_view m) {
+			const u64 limit = (m.size() >= 5) ? 15 : 20;
+			const u64 first = std::max<u64>(since, (press >= limit) ? press - limit : 0);
+			size_t pos = m.size();
+			for (u64 f = press + 1; f-- > first;)
+			{
+				const char d = static_cast<char>('0' + Numpad(s_rec_ring[f % s_rec_ring.size()]));
+				if (d != m[pos - 1])
+					continue;
+				if (pos == m.size() && press - f > 8)
+					return false;
+				if (--pos == 0)
+					return true;
+			}
+			return false;
+		};
 		std::string motion;
 		for (const char* m : {"41236", "63214", "623", "236", "214", "421", "22"})
 		{
-			size_t pos = 0;
-			for (const char c : seq)
-			{
-				if (m[pos] == c && ++pos == std::strlen(m))
-					break;
-			}
-			if (m[pos] == '\0')
+			if (matches(m))
 			{
 				motion = m;
 				break;
@@ -499,7 +506,8 @@ namespace Challenges
 		}
 		const RecFrame& at = s_rec_ring[press % s_rec_ring.size()];
 		const int digit = Numpad(at);
-		std::string dirs = !motion.empty() ? motion : (digit == 5 ? std::string(at.air ? "" : "5") : std::string(1, static_cast<char>('0' + digit)));
+		// In the air a held direction does not change a normal (j.9L and j.L are the same move).
+		std::string dirs = !motion.empty() ? motion : (at.air ? std::string() : std::string(1, static_cast<char>('0' + digit)));
 		return fmt::format("{}{}{}", at.air ? "j." : "", dirs, letter);
 	}
 
@@ -548,6 +556,60 @@ namespace Challenges
 		s_rec_message_time = std::chrono::steady_clock::now();
 	}
 
+	/// Notation for a move: the one a challenge file already uses for this character and ID (so a corrected
+	/// file fixes later recordings), else the one this session used first, else the guess.
+	static std::string KnownInput(const std::string& character, u32 id, std::string guess)
+	{
+		{
+			std::unique_lock lock(s_mutex);
+			for (const Challenge& c : s_all)
+			{
+				if (c.character != character)
+					continue;
+				for (const Step& st : c.steps)
+				{
+					if (st.id == id && !st.input.empty())
+						return st.input;
+				}
+			}
+		}
+		for (const auto& [seen_id, input] : s_rec_seen)
+		{
+			if (seen_id == id)
+				return input;
+		}
+		s_rec_seen.emplace_back(id, guess);
+		return guess;
+	}
+
+	/// True if player 1 faces right on screen. The stage's world axis can point either way relative to the
+	/// camera (practice: P1 starts on the left at x = +1; missions: the other way), so the screen direction of
+	/// +x is learned from player 1's own walking: holding right or left on the ground for a few frames shows
+	/// which way x grows. Until then P1 is taken to be on the left (where every round starts).
+	static float s_right_sign = 0.0f; // +1: screen right is +x, -1: -x, 0: not known yet
+	static float s_facing_prev_x = 0.0f;
+	static int s_facing_votes = 0;
+	static bool FacingRight(u32 p1, u32 p2, u16 pressed, bool air)
+	{
+		const float x1 = ReadEEFloat(p1 + FIGHTER_X), x2 = ReadEEFloat(p2 + FIGHTER_X);
+		if (s_right_sign == 0.0f)
+			s_right_sign = (x2 >= x1) ? 1.0f : -1.0f;
+		const bool right = (pressed & (1u << 13)) != 0, left = (pressed & (1u << 15)) != 0;
+		const float dx = x1 - s_facing_prev_x;
+		s_facing_prev_x = x1;
+		if (!air && right != left && std::fabs(dx) > 0.001f && std::fabs(dx) < 0.5f)
+		{
+			const float sign = ((dx > 0.0f) == right) ? 1.0f : -1.0f;
+			s_facing_votes = (sign == s_right_sign) ? 0 : s_facing_votes + 1;
+			if (s_facing_votes >= 4)
+			{
+				s_right_sign = sign;
+				s_facing_votes = 0;
+			}
+		}
+		return (x2 - x1) * s_right_sign >= 0.0f;
+	}
+
 	/// One frame of the recording mission: keeps the inputs, follows player 1's hit history.
 	static void RecordFrame()
 	{
@@ -578,7 +640,7 @@ namespace Challenges
 			rf.pressed |= 1u << 12;
 		if (in.ly > Pad::ANALOG_NEUTRAL_POSITION + STICK)
 			rf.pressed |= 1u << 14;
-		rf.right = ReadEEFloat(p1 + FIGHTER_X) <= ReadEEFloat(p2 + FIGHTER_X);
+		rf.right = FacingRight(p1, p2, rf.pressed, std::fabs(ReadEEFloat(p1 + FIGHTER_X + 4)) > 0.02f);
 		rf.air = std::fabs(ReadEEFloat(p1 + FIGHTER_X + 4)) > 0.02f;
 		s_rec_ring[s_rec_frame % s_rec_ring.size()] = rf;
 		s_rec_frame++;
@@ -602,7 +664,10 @@ namespace Challenges
 		if (count > s_rec_count)
 		{
 			for (int j = static_cast<int>(count - s_rec_count) - 1; j >= 0; j--)
-				live.push_back(Step{GuessInput(live), hist[j]});
+			{
+				live.push_back(Step{KnownInput(character, hist[j], GuessInput(live)), hist[j]});
+				Console.WriteLn(fmt::format("Challenge: hit {} ({})", hist[j], live.back().input));
+			}
 			changed = true;
 		}
 		else if (count < s_rec_count)
@@ -614,7 +679,10 @@ namespace Challenges
 				s_reload = true;
 			live.clear();
 			for (int j = static_cast<int>(count) - 1; j >= 0; j--)
-				live.push_back(Step{GuessInput(live), hist[j]});
+			{
+				live.push_back(Step{KnownInput(character, hist[j], GuessInput(live)), hist[j]});
+				Console.WriteLn(fmt::format("Challenge: hit {} ({})", hist[j], live.back().input));
+			}
 			changed = true;
 		}
 		s_rec_count = count;
@@ -668,8 +736,228 @@ namespace Challenges
 	}
 } // namespace Challenges
 
+namespace Challenges
+{
+	// Move log (hotkey, default F7): for every attack button press, a line in logs/movelog.txt with the
+	// character, the directions before it (relative to facing, with frame counts), the buttons, ground or air,
+	// and the move IDs that hit. Used to build the move ID -> notation table from a player's own inputs.
+	static std::atomic<bool> s_move_log{false};
+	static bool s_move_log_running = false; // CPU thread: state the frames below were set up for
+	static u32 s_move_log_count = 0;        // hit history entries seen
+	static u64 s_ml_frame = 0;
+	static u32 s_ml_lines = 0;
+	static std::array<RecFrame, 128> s_ml_ring;
+	struct MoveEvent
+	{
+		u64 frame = 0;            // the attack press
+		std::string character;
+		std::string text;         // directions and buttons
+		std::vector<u32> ids;     // hits while the event is open
+	};
+	static std::optional<MoveEvent> s_ml_event;
+	static u64 s_ml_last_press = 0;
+
+	static constexpr u64 ML_LOOKBACK = 30;  // frames of directions before a press
+	static constexpr u64 ML_OPEN = 45;      // frames a press collects hits
+
+	static std::string CharacterName(u32 id)
+	{
+		for (const Character& c : s_characters)
+		{
+			if (c.id == id)
+				return c.name;
+		}
+		return fmt::format("character {}", id);
+	}
+
+	static void MoveLogWrite(const std::string& line)
+	{
+		const std::string path = Path::Combine(EmuFolders::Logs, "movelog.txt");
+		if (std::FILE* fp = FileSystem::OpenCFile(path.c_str(), "ab"))
+		{
+			std::fwrite(line.data(), 1, line.size(), fp);
+			std::fputc('\n', fp);
+			std::fclose(fp);
+		}
+	}
+
+	static void MoveLogClose()
+	{
+		if (!s_ml_event.has_value())
+			return;
+		std::string ids;
+		for (const u32 id : s_ml_event->ids)
+			ids += fmt::format("{}{}", ids.empty() ? "" : " ", id);
+		MoveLogWrite(fmt::format("{:<12} | {:<44} | {}", s_ml_event->character, s_ml_event->text,
+			ids.empty() ? std::string("no hit") : "id " + ids));
+		s_ml_lines++;
+		s_ml_event.reset();
+	}
+
+	static void MoveLogFrame()
+	{
+		u32 p1 = 0, p2 = 0;
+		for (u32 i = 0; i < 10; i++)
+		{
+			const u32 f = memRead32(FIGHTER_SLOTS + i * 8);
+			if (!f)
+				continue;
+			const u32 port = memRead32(f + 4);
+			if (port == 0 && !p1)
+				p1 = f;
+			else if (port == 1 && !p2)
+				p2 = f;
+		}
+		if (!p1 || !p2)
+			return;
+
+		const Rollback::PadInput in = Rollback::IsInputInjectionActive() ? Rollback::GetInput(0) : Rollback::CaptureLocalInput(0);
+		RecFrame rf;
+		rf.pressed = static_cast<u16>(~in.buttons);
+		static constexpr int STICK = 64;
+		if (in.lx < Pad::ANALOG_NEUTRAL_POSITION - STICK)
+			rf.pressed |= 1u << 15;
+		if (in.lx > Pad::ANALOG_NEUTRAL_POSITION + STICK)
+			rf.pressed |= 1u << 13;
+		if (in.ly < Pad::ANALOG_NEUTRAL_POSITION - STICK)
+			rf.pressed |= 1u << 12;
+		if (in.ly > Pad::ANALOG_NEUTRAL_POSITION + STICK)
+			rf.pressed |= 1u << 14;
+		rf.right = FacingRight(p1, p2, rf.pressed, std::fabs(ReadEEFloat(p1 + FIGHTER_X + 4)) > 0.02f);
+		rf.air = std::fabs(ReadEEFloat(p1 + FIGHTER_X + 4)) > 0.02f;
+		const u64 now = s_ml_frame++;
+		s_ml_ring[now % s_ml_ring.size()] = rf;
+		const u16 prev = (now > 0) ? s_ml_ring[(now - 1) % s_ml_ring.size()].pressed : rf.pressed;
+
+		// Attack buttons of the local layout (L, M, H).
+		static constexpr u8 bits[FucButtons::NUM_BUTTONS] = {7, 4, 5, 6, 2, 0, 3, 1}; // square .. R2
+		static constexpr char letters[3] = {'L', 'M', 'H'};
+		const FucButtons::Layout& layout = FucButtons::GetLocal();
+		std::string pressed_now;
+		for (u32 a = 0; a < 3; a++)
+		{
+			const u32 b = FucButtons::ButtonForAction(layout, a + 1);
+			const u16 mask = (b < FucButtons::NUM_BUTTONS) ? static_cast<u16>(1u << bits[b]) : 0;
+			if (mask && (rf.pressed & mask) && !(prev & mask))
+				pressed_now += letters[a];
+		}
+
+		if (!pressed_now.empty())
+		{
+			// Buttons within 2 frames of the open press belong to it (L+M pressed together).
+			if (s_ml_event.has_value() && now - s_ml_event->frame <= 2 && s_ml_event->ids.empty())
+			{
+				s_ml_event->text += "+" + pressed_now;
+			}
+			else
+			{
+				MoveLogClose();
+				std::string dirs;
+				const u64 first = std::max<u64>((now >= ML_LOOKBACK) ? now - ML_LOOKBACK : 0, s_ml_last_press);
+				int last = -1, run = 0;
+				for (u64 f = first; f <= now; f++)
+				{
+					const int d = Numpad(s_ml_ring[f % s_ml_ring.size()]);
+					if (d == last)
+					{
+						run++;
+						continue;
+					}
+					if (last >= 0)
+						dirs += fmt::format("{}({}) ", last, run);
+					last = d;
+					run = 1;
+				}
+				dirs += fmt::format("{}({})", last, run);
+				MoveEvent ev;
+				ev.frame = now;
+				ev.character = CharacterName(memRead32(p1 + 0xc));
+				ev.text = fmt::format("{}{} > {}", rf.air ? "air: " : "", dirs, pressed_now);
+				s_ml_event = std::move(ev);
+				s_ml_last_press = now + 1;
+			}
+		}
+
+		// New hit history entries (newest first; the game clears the history when a combo ends).
+		u32 hist[MAX_STEPS];
+		u32 count = 0;
+		for (u32 i = 0; i < MAX_STEPS; i++)
+		{
+			hist[i] = memRead32(p1 + FIGHTER_HISTORY + i * 4);
+			if (count == i && static_cast<s32>(hist[i]) >= 0)
+				count++;
+		}
+		const u32 known = (count >= s_move_log_count) ? s_move_log_count : 0;
+		for (int j = static_cast<int>(count - known) - 1; j >= 0; j--)
+		{
+			Console.WriteLn(fmt::format("Challenge: hit {}", hist[j]));
+			if (s_ml_event.has_value())
+				s_ml_event->ids.push_back(hist[j]);
+			else
+				MoveLogWrite(fmt::format("{:<12} | {:<44} | id {}", CharacterName(memRead32(p1 + 0xc)), "(hit without a new press)", hist[j]));
+		}
+		s_move_log_count = count;
+
+		if (s_ml_event.has_value() && now - s_ml_event->frame >= ML_OPEN)
+			MoveLogClose();
+	}
+
+	/// Starts or stops the move log when the switch changed. CPU thread.
+	static void MoveLogUpdate()
+	{
+		const bool on = s_move_log.load();
+		if (on == s_move_log_running)
+		{
+			if (on)
+				MoveLogFrame();
+			return;
+		}
+		s_move_log_running = on;
+		if (on)
+		{
+			s_move_log_count = 0;
+			s_right_sign = 0.0f;
+			s_ml_frame = 0;
+			s_ml_lines = 0;
+			s_ml_last_press = 0;
+			s_ml_event.reset();
+			const std::time_t t = std::time(nullptr);
+			std::tm tm = {};
+#ifdef _WIN32
+			localtime_s(&tm, &t);
+#else
+			localtime_r(&t, &tm);
+#endif
+			char stamp[32];
+			std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+			MoveLogWrite(fmt::format("=== Move log started {} (directions relative to facing: 6 = forward; "
+			                         "digit(frames) ... > buttons)", stamp));
+			Host::AddIconOSDMessage("MoveLog", ICON_FA_CIRCLE, "Move log ON: every attack goes to logs\\movelog.txt (F7 = off)", 5.0f);
+		}
+		else
+		{
+			MoveLogClose();
+			MoveLogWrite(fmt::format("=== Move log stopped, {} moves", s_ml_lines));
+			Host::AddIconOSDMessage("MoveLog", ICON_FA_CHECK, fmt::format("Move log OFF: {} moves written", s_ml_lines), 5.0f);
+		}
+	}
+} // namespace Challenges
+
+void Challenges::SetMoveLog(bool on)
+{
+	s_move_log = on;
+}
+
+void Challenges::ToggleMoveLog()
+{
+	s_move_log = !s_move_log.load();
+}
+
 void Challenges::OnScriptedFrame()
 {
+	MoveLogUpdate();
+	if (s_move_log_running)
+		return;
 	bool recording;
 	{
 		std::unique_lock lock(s_mutex);
@@ -690,6 +978,7 @@ bool Challenges::OwnsInput()
 
 void Challenges::OnInputPolled()
 {
+	MoveLogUpdate();
 	bool mode;
 	{
 		std::unique_lock lock(s_mutex);
@@ -822,6 +1111,8 @@ void Challenges::OnInputPolled()
 			s_sequence = 0;
 		s_rec_frame = s_rec_used = 0;
 		s_rec_count = 0;
+		s_rec_seen.clear();
+		s_right_sign = 0.0f;
 	}
 
 	// The game sees everything except the list controls (and no character change with left/right).
@@ -886,6 +1177,8 @@ bool Challenges::Install()
 
 void Challenges::OnShutdown()
 {
+	s_move_log = false;
+	MoveLogUpdate(); // closes the log
 	ClearPending();
 	ClearMode();
 	if (s_injecting)
@@ -897,6 +1190,7 @@ void Challenges::OnShutdown()
 	s_reload = false;
 	s_rec_frame = s_rec_used = 0;
 	s_rec_count = 0;
+	s_rec_seen.clear();
 }
 
 // ---- Combo bar ----
@@ -1034,7 +1328,9 @@ namespace Challenges
 		else
 		{
 			const size_t n = list.size();
-			const std::string header = fmt::format("CHALLENGE {} / {}", cursor + 1, n > 0 ? n - 1 : 0);
+			// The last entry is "Record a new challenge".
+			const std::string header = (cursor + 1 >= n) ? std::string("RECORD") :
+				fmt::format("CHALLENGE {} / {}", cursor + 1, n - 1);
 			text(235, 168, 16, gold, header);
 			if (n > 1)
 				text(250, 194, 18, grey, list[(cursor + n - 1) % n].name);

@@ -9,6 +9,7 @@
 #include "ImGui/ImGuiOverlays.h"
 #include "Input/InputManager.h"
 #include "Recording/InputRecording.h"
+#include "Rollback/Challenges.h"
 #include "Rollback/RollbackTest.h"
 #include "SPU2/spu2.h"
 #include "VMManager.h"
@@ -262,6 +263,11 @@ DEFINE_HOTKEY("InputRecToggleMode", TRANSLATE_NOOP("Hotkeys", "System"),
 	TRANSLATE_NOOP("Hotkeys", "Toggle Input Recording Mode"), [](s32 pressed) {
 		if (!pressed && VMManager::HasValidVM())
 			g_InputRecording.getControls().toggleRecordMode();
+	})
+DEFINE_HOTKEY("ChallengeMoveLog", TRANSLATE_NOOP("Hotkeys", "System"),
+	TRANSLATE_NOOP("Hotkeys", "Move Log on/off (Fate/unlimited codes: attacks and move IDs to logs/movelog.txt)"), [](s32 pressed) {
+		if (!pressed && VMManager::HasValidVM())
+			Challenges::ToggleMoveLog();
 	})
 DEFINE_HOTKEY("RollbackSelfTest", TRANSLATE_NOOP("Hotkeys", "System"),
 	TRANSLATE_NOOP("Hotkeys", "Rollback Self-Test (120 frames)"), [](s32 pressed) {

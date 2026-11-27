@@ -86,7 +86,11 @@ namespace Challenges
 	bool ParseInput(std::string_view input, Notation* out);
 
 	/// Boot shortcut script: main menu -> mission mode -> the character -> its mission select screen.
-	std::string BootScript(const std::string& character);
+	std::string BootScript(const std::string& character, int menu_downs = 7);
+	/// Move log: every attack press of player 1 with its inputs and the move IDs that hit, to logs/movelog.txt
+	/// (any game mode, offline). Hotkey "ChallengeMoveLog" (F7); tests: boot shortcut step challenge=movelog.
+	void SetMoveLog(bool on);
+	void ToggleMoveLog();
 
 	/// Challenge mode: on the mission select screen Mawarunco takes over the list (up/down choose a challenge of
 	/// the current character, circle starts it in the character's "Combination 1" mission). all = every

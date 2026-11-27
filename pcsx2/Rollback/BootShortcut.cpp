@@ -52,6 +52,9 @@ namespace BootShortcut
 		Watch,
 		Log,
 		Challenge,
+		Note,
+		PosMark,
+		PosReset,
 	};
 
 	struct Step
@@ -206,6 +209,19 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 		{
 			step.kind = StepKind::Shot;
 		}
+		else if (token == "posmark" || token == "posreset")
+		{
+			// Research (Fate/unlimited codes): remember both fighters' positions / put them back there, so
+			// every move of a survey starts from the same spot and side.
+			step.kind = (token == "posmark") ? StepKind::PosMark : StepKind::PosReset;
+		}
+		else if (token.starts_with("note="))
+		{
+			// Research: a marker in the log ('_' for spaces), e.g. before each move of a move ID survey.
+			step.kind = StepKind::Note;
+			step.text = std::string(token.substr(5));
+			std::replace(step.text.begin(), step.text.end(), '_', ' ');
+		}
 		else if (token.starts_with("name2="))
 		{
 			// Player 2's name for HUD tests (offline); applied by the next name= step.
@@ -347,7 +363,22 @@ std::string BootShortcut::BuiltinScript(std::string_view name)
 bool BootShortcut::Request(std::string_view script, Error* error)
 {
 	Script parsed;
-	const std::string builtin = BuiltinScript(script);
+	std::string builtin = BuiltinScript(script);
+	const bool practice = script.starts_with("practice:");
+	if (builtin.empty() && (script.starts_with("mission:") || practice))
+	{
+		// Tests: "mission:CHAR <steps>" = power-on to the character's mission select screen, then the steps.
+		// "practice:CHAR <steps>" = power-on to a practice fight of the character (opponent and stage: defaults).
+		const size_t prefix = practice ? 9 : 8;
+		const size_t space = script.find(' ');
+		std::string who(script.substr(prefix, space == std::string_view::npos ? std::string_view::npos : space - prefix));
+		std::replace(who.begin(), who.end(), '_', ' ');
+		std::string boot = Challenges::BootScript(Challenges::FindCharacter(who), practice ? 5 : 7);
+		if (practice && !boot.empty())
+			boot += " CIRCLE w100 CIRCLE w400 CIRCLE w300 w600";
+		if (!boot.empty())
+			builtin = boot + (space == std::string_view::npos ? std::string() : std::string(script.substr(space)));
+	}
 	if (!Parse(builtin.empty() ? script : std::string_view(builtin), &parsed, error))
 		return false;
 	s_pending = std::move(parsed);
@@ -505,7 +536,11 @@ void BootShortcut::OnInputPolled()
 		}
 		if (step.kind == StepKind::Challenge)
 		{
-			if (step.text.starts_with("record:"))
+			if (step.text == "movelog")
+			{
+				Challenges::SetMoveLog(true);
+			}
+			else if (step.text.starts_with("record:"))
 			{
 				// Tests: record combos in the character's combination mission.
 				std::string who = step.text.substr(7);
@@ -534,6 +569,35 @@ void BootShortcut::OnInputPolled()
 					Console.Warning(fmt::format("Challenges: {}", p));
 			}
 			Challenges::Install();
+			s_step++;
+			continue;
+		}
+		if (step.kind == StepKind::PosMark || step.kind == StepKind::PosReset)
+		{
+			// Fighter slots: 10 pointers 8 bytes apart, fighter + 4 = port, + 0x460 = position (x, y, z).
+			static u32 s_pos[2][3] = {};
+			bool done[2] = {};
+			for (u32 i = 0; i < 10; i++)
+			{
+				const u32 f = memRead32(0x51c874 + i * 8);
+				const u32 port = f ? memRead32(f + 4) : 2;
+				if (port > 1 || done[port])
+					continue; // the first entry of a port is the fighter
+				done[port] = true;
+				for (u32 k = 0; k < 3; k++)
+				{
+					if (step.kind == StepKind::PosMark)
+						s_pos[port][k] = memRead32(f + 0x460 + k * 4);
+					else
+						memWrite32(f + 0x460 + k * 4, s_pos[port][k]);
+				}
+			}
+			s_step++;
+			continue;
+		}
+		if (step.kind == StepKind::Note)
+		{
+			Console.WriteLn(fmt::format("BOOT NOTE frame {}: {}", s_frame, step.text));
 			s_step++;
 			continue;
 		}

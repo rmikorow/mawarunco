@@ -193,6 +193,13 @@ RollbackLauncher::RollbackLauncher()
 
 	importInstallerChoices();
 
+	// Hotkeys added after a player's settings were written (updates keep the settings file).
+	if (!Host::ContainsBaseSettingValue("Hotkeys", "ChallengeMoveLog"))
+	{
+		Host::SetBaseStringSettingValue("Hotkeys", "ChallengeMoveLog", "Keyboard/F7");
+		Host::CommitBaseSettingChanges();
+	}
+
 	// The local player's in-game button layout (kept here, the game cannot save it with memory cards off).
 	if (const std::optional<FucButtons::Layout> layout =
 			FucButtons::FromString(Host::GetBaseStringSettingValue(SECTION, "ButtonLayout", "")))
