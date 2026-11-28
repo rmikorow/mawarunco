@@ -22,8 +22,8 @@ SLPM-55108). It is an unofficial fork of the PS2 emulator
 > TYPE-MOON or cavia.
 
 This repository contains **only source code**: no BIOS, no disc image, no game
-executable and no game data. You need your own PS2 BIOS and your own copy of
-the game.
+executable and no game data. You need your own PS2 BIOS (Japan v1.00,
+SCPH-10000) and your own copy of the game.
 
 ## Features
 
@@ -44,8 +44,8 @@ the game.
 
 1. Download **`Mawarunco-Setup-v<version>.exe`** from the
    [latest release](https://github.com/rmikorow/mawarunco/releases/latest) and
-   run it. Choose your PS2 BIOS file and your disc image of Fate/unlimited
-   codes.
+   run it. Choose your PS2 BIOS file (Japan v1.00, SCPH-10000) and your disc
+   image of Fate/unlimited codes.
 2. Start **Mawarunco**. Under *Button config*, set up your controller and
    buttons; under *Online*, enter your name.
 3. Play, under *Online*:
@@ -61,7 +61,11 @@ the game.
      fails (some providers' networks), the host forwards UDP port 7000.
    - Direct (IP) hosting needs UDP port 7000 forwarded in the router.
 
-Both players need the same Mawarunco version and the same BIOS version.
+Both players need the same Mawarunco version and the same BIOS: the Japanese
+PS2 BIOS v1.00 (SCPH-10000). Another BIOS version boots into different memory
+and timing, so the games would desync from the start; the start window accepts
+only that BIOS and connections between different BIOS versions are refused.
+
 Windows SmartScreen may warn because the files are not signed ("More info" →
 "Run anyway"). Each release lists SHA-256 checksums for every file.
 
@@ -163,7 +167,7 @@ Same as PCSX2, plus a Rust toolchain:
    `RollbackRustDir` in an untracked `3rdparty/ggrs-capi/ggrs-capi.local.props`.
 3. `msbuild PCSX2_qt.sln "/p:Configuration=Release Clang" /p:Platform=x64`.
 4. Package, patch and installer (Inno Setup 6 needed for the installer):
-   `tools/rollback/make-netplay-package.ps1 -ReferenceBios <bios> -Update -Installer`.
+   `tools/rollback/make-netplay-package.ps1 -Update -Installer`.
 5. Before a release, the soak test runs training and the netplay sync test
    for a few minutes each and fails on memory growth or slowing frames:
    `tools/rollback/perf-soak.ps1 -Iso <disc image>`.

@@ -634,14 +634,14 @@ void Netplay::LogStats()
 std::string Netplay::RoomPayload()
 {
 	// Text, so it can grow (lobby, more settings) without breaking older peers' parsing.
-	return fmt::format("FUC1;ver={};delay={};rollback={}", BuildVersion::GitHash, s_options.input_delay,
-		s_options.max_prediction);
+	return fmt::format("FUC1;ver={};bios={:08x};delay={};rollback={}", BuildVersion::GitHash, BiosChecksum,
+		s_options.input_delay, s_options.max_prediction);
 }
 
 bool Netplay::ApplyRoomPayload(std::string_view remote, Error* error)
 {
 	std::string version;
-	std::optional<u32> delay, rollback;
+	std::optional<u32> delay, rollback, bios;
 	for (const std::string_view part : StringUtil::SplitString(remote, ';', true))
 	{
 		const size_t eq = part.find('=');
@@ -651,6 +651,8 @@ bool Netplay::ApplyRoomPayload(std::string_view remote, Error* error)
 		const std::string_view value = part.substr(eq + 1);
 		if (key == "ver")
 			version = value;
+		else if (key == "bios")
+			bios = StringUtil::FromChars<u32>(value, 16);
 		else if (key == "delay")
 			delay = StringUtil::FromChars<u32>(value);
 		else if (key == "rollback")
@@ -665,6 +667,13 @@ bool Netplay::ApplyRoomPayload(std::string_view remote, Error* error)
 	{
 		Error::SetString(error, fmt::format("the other player uses another program version ({} / yours {}). Both need the "
 											"same version.", version.substr(0, 9), std::string_view(BuildVersion::GitHash).substr(0, 9)));
+		return false;
+	}
+	// Another BIOS version boots into different memory and timing: the games would differ from the start.
+	if (!bios || *bios != BiosChecksum)
+	{
+		Error::SetString(error, fmt::format("the other player uses another BIOS ({:08x} / yours {:08x}). Both need the "
+											"Japanese PS2 BIOS v1.00 (SCPH-10000).", bios.value_or(0), BiosChecksum));
 		return false;
 	}
 	// The host decides the room settings.
@@ -1151,7 +1160,7 @@ void Netplay::ApplyFrameInputs(int frame, std::array<Rollback::PadInput, NUM_PLA
 
 std::string Netplay::SpectatorVersion()
 {
-	return fmt::format("FUC1;ver={}", BuildVersion::GitHash);
+	return fmt::format("FUC1;ver={};bios={:08x}", BuildVersion::GitHash, BiosChecksum);
 }
 
 void Netplay::PublishConfirmed()

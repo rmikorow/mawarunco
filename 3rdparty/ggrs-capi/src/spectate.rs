@@ -191,7 +191,7 @@ impl SpecHub {
             return;
         };
         if proto != SPEC_PROTO {
-            self.reject(src, "another Mawarunco version");
+            self.reject(src, "another Mawarunco version or BIOS");
             return;
         }
         let expected = self.token(&src);
@@ -201,7 +201,7 @@ impl SpecHub {
         }
         let version = p.get(16..16 + vlen as usize).unwrap_or(&[]);
         if !self.version.is_empty() && version != self.version.as_slice() {
-            self.reject(src, "another Mawarunco version");
+            self.reject(src, "another Mawarunco version or BIOS");
             return;
         }
         let now = Instant::now();

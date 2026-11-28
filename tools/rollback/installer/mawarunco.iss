@@ -4,7 +4,7 @@
 ;   /DSourceDir=<staged package folder>  /DOutputDir=<dist>  /DAppVersion=<version, e.g. 0.2.2>  /DRepoDir=<repo root>
 ;
 ; Installs per user (no admin rights) to %LOCALAPPDATA%\Programs\Mawarunco. A custom page asks for the
-; player's own BIOS (copied into the "bios" folder) and disc image (only its path is kept; 4 GB are not
+; player's own BIOS (copied into the "bios" folder; only the Japanese v1.00, SCPH-10000, is accepted) and disc image (only its path is kept; 4 GB are not
 ; copied). Running the installer again updates the program and keeps settings, button config and BIOS.
 ; The AppId stays the same as in the first versions, so newer setups update older installations.
 ; It never contains a BIOS, a disc image or any game data.
@@ -78,6 +78,9 @@ Filename: "{app}\Mawarunco.exe"; WorkingDir: "{app}"; Description: "Start Mawaru
 [Code]
 const
   BIOS_SIZE = 4194304;
+  // The one BIOS Mawarunco runs with (Japan v1.00, SCPH-10000): every player needs the same BIOS, another
+  // version makes online games desync. Same MD5 as REQUIRED_BIOS_MD5 in the start window.
+  REQUIRED_BIOS_MD5 = 'acf4730ceb38ac9d8c7d8e21f2614600';
 
 var
   FilesPage: TInputFileWizardPage;
@@ -86,10 +89,10 @@ procedure InitializeWizard;
 begin
   FilesPage := CreateInputFilePage(wpSelectDir,
     'Your game files',
-    'Choose your own PS2 BIOS and your own disc image of the game.',
+    'Choose your own PS2 BIOS (Japan v1.00, SCPH-10000) and your own disc image of the game.',
     'The BIOS is copied into the program folder; the disc image stays where it is. ' +
     'Both can be changed later in the start window ("Browse..."). You may leave a field empty.');
-  FilesPage.Add('PS2 BIOS file (4 MB, from your own console):',
+  FilesPage.Add('PS2 BIOS file, Japan v1.00 (SCPH-10000), 4 MB, from your own console:',
     'PS2 BIOS (*.bin;*.rom;*.rom0)|*.bin;*.rom;*.rom0|All files (*.*)|*.*', '.bin');
   FilesPage.Add('Disc image of Fate/unlimited codes (SLPM-55108):',
     'Disc images (*.iso;*.chd;*.cso;*.zso;*.cue)|*.iso;*.chd;*.cso;*.zso;*.cue|All files (*.*)|*.*', '.iso');
@@ -125,6 +128,12 @@ begin
   else if (Bios <> '') and (FileSizeOf(Bios) <> BIOS_SIZE) then
   begin
     MsgBox('This does not look like a PS2 BIOS (it should be exactly 4 MB).', mbError, MB_OK);
+    Result := False;
+  end
+  else if (Bios <> '') and (CompareText(GetMD5OfFile(Bios), REQUIRED_BIOS_MD5) <> 0) then
+  begin
+    MsgBox('This BIOS is not supported. Mawarunco needs the PS2 BIOS Japan v1.00 (SCPH-10000): all players ' +
+      'must use the same BIOS, another version makes online games desync.', mbError, MB_OK);
     Result := False;
   end
   else if (Game <> '') and (not FileExists(Game)) then
