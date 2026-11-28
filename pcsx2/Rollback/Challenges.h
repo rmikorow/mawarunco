@@ -24,6 +24,8 @@ class Error;
 //         steps:
 //           - input: 5M          # numpad notation shown on the combo bar
 //             id: 145            # move ID the game checks (optional for known moves)
+//           - input: jc          # extra notation, shown but not checked: jc (jump cancel), djc (double jump
+//                                # cancel), sj (super jump), ff (fast fall); dimmed when the next hit lands
 //
 // A file may instead hold a flat list, each entry naming its character (recorded.yaml uses this form):
 //
@@ -110,8 +112,21 @@ namespace Challenges
 		bool jump = false;
 		std::string directions; // numpad digits without 5, e.g. "236"
 		char button = 0;        // 'L', 'M' or 'H'
+		/// Extra notation instead of a move: "JC" jump cancel, "DJC" double jump cancel, "SJ" super jump, "FF" fast
+		/// fall (holding down in the air). Shown on the bar between the hits; the game cannot check it (no hit, no
+		/// move ID). Written jc, djc, sj, ff.
+		std::string marker;
 	};
 	bool ParseInput(std::string_view input, Notation* out);
+	/// True for the extra notation (jc, djc, sj, ff): a step that is shown but not checked.
+	bool IsMarker(std::string_view input);
+	/// The extra notations with what they mean (for the editor).
+	struct MarkerInfo
+	{
+		const char* input;
+		const char* meaning;
+	};
+	const std::vector<MarkerInfo>& Markers();
 
 	/// Boot shortcut script: main menu -> mission mode -> the character -> its mission select screen.
 	std::string BootScript(const std::string& character, int menu_downs = 7);

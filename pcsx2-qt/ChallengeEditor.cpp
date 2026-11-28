@@ -49,6 +49,8 @@ QString ChallengeEditor::InputText(const std::string& input)
 	Challenges::Notation n;
 	if (!Challenges::ParseInput(input, &n))
 		return QString::fromStdString(input);
+	if (!n.marker.empty())
+		return QStringLiteral("[%1]").arg(QString::fromStdString(n.marker));
 	static const char* arrows[] = {"", "↙", "↓", "↘", "←", "", "→", "↖", "↑", "↗"};
 	QString s;
 	if (n.jump)
@@ -204,7 +206,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	connect(m_character, &QComboBox::currentIndexChanged, this, &ChallengeEditor::onCharacterChanged);
 	connect(m_existing, &QComboBox::activated, this, &ChallengeEditor::onExistingChosen);
 	connect(m_palette, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-		if (item && (item->flags() & Qt::ItemIsEnabled) && item->data(ROLE_ID).toUInt() != 0)
+		if (item && (item->flags() & Qt::ItemIsEnabled) && item->data(ROLE_INPUT).isValid())
 			addStep(item->data(ROLE_ID).toUInt(), item->data(ROLE_INPUT).toString().toStdString());
 	});
 	connect(manual_add, &QPushButton::clicked, this, &ChallengeEditor::addManualStep);
@@ -325,6 +327,23 @@ void ChallengeEditor::fillPalette()
 {
 	m_palette->clear();
 	const std::vector<Challenges::MoveEntry> moves = Challenges::LoadMoves(m_character->currentText().toStdString());
+	// Extra notation (shown on the bar between the hits, not checked by the game).
+	{
+		QListWidgetItem* h = new QListWidgetItem(tr("EXTRAS  -  shown, not checked"), m_palette);
+		h->setFlags(Qt::NoItemFlags);
+		QFont f = h->font();
+		f.setBold(true);
+		h->setFont(f);
+		for (const Challenges::MarkerInfo& m : Challenges::Markers())
+		{
+			QListWidgetItem* item = new QListWidgetItem(
+				QStringLiteral("   %1    %2   -  %3").arg(InputText(m.input), QString::fromUtf8(m.input), tr(m.meaning)), m_palette);
+			item->setData(ROLE_ID, 0u);
+			item->setData(ROLE_INPUT, QString::fromUtf8(m.input));
+			item->setToolTip(tr("Shown on the bar; the game cannot check it (no hit). It is dimmed when the next hit lands."));
+			item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+		}
+	}
 	if (moves.empty())
 	{
 		QListWidgetItem* hint = new QListWidgetItem(tr("No moves measured for this character yet.\nRecord combos (mission select: "
@@ -384,10 +403,10 @@ void ChallengeEditor::addManualStep()
 	Challenges::Notation n;
 	if (!Challenges::ParseInput(input, &n))
 	{
-		setStatus(tr("'%1' is not numpad notation like 5M, 2H, 236L or j.H.").arg(QString::fromStdString(input)), true);
+		setStatus(tr("'%1' is not numpad notation like 5M, 2H, 236L or j.H (or jc, djc, sj, ff).").arg(QString::fromStdString(input)), true);
 		return;
 	}
-	addStep(static_cast<u32>(m_manual_id->value()), input);
+	addStep(n.marker.empty() ? static_cast<u32>(m_manual_id->value()) : 0u, input);
 	m_manual_input->clear();
 }
 
@@ -399,10 +418,11 @@ void ChallengeEditor::updatePreview()
 	{
 		QListWidgetItem* item = m_combo->item(i);
 		const std::string input = item->data(ROLE_INPUT).toString().toStdString();
-		item->setText(QStringLiteral("%1.   %2    %3    (ID %4)")
+		const u32 id = item->data(ROLE_ID).toUInt();
+		item->setText(QStringLiteral("%1.   %2    %3    %4")
 						  .arg(i + 1)
 						  .arg(InputText(input), QString::fromStdString(input))
-						  .arg(item->data(ROLE_ID).toUInt()));
+						  .arg((id == 0) ? tr("(shown only)") : tr("(ID %1)").arg(id)));
 		parts << InputText(input);
 	}
 	m_preview->setText(parts.isEmpty() ? tr("Empty combo.") : parts.join(QStringLiteral("  ›  ")));

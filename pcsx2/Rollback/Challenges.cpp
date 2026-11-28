@@ -215,10 +215,45 @@ std::string Challenges::Folder()
 	return Path::Combine(EmuFolders::AppRoot, "challenges");
 }
 
+const std::vector<Challenges::MarkerInfo>& Challenges::Markers()
+{
+	static const std::vector<MarkerInfo> markers = {
+		{"jc", "jump cancel"},
+		{"djc", "double jump cancel"},
+		{"sj", "super jump"},
+		{"ff", "fast fall (hold down in the air)"},
+	};
+	return markers;
+}
+
+bool Challenges::IsMarker(std::string_view input)
+{
+	Notation n;
+	return ParseInput(input, &n) && !n.marker.empty();
+}
+
+namespace Challenges
+{
+	/// Steps the game checks (moves, not the extra notation).
+	static size_t CheckedSteps(const Challenge& c)
+	{
+		return static_cast<size_t>(std::count_if(c.steps.begin(), c.steps.end(), [](const Step& st) { return st.id != 0; }));
+	}
+} // namespace Challenges
+
 bool Challenges::ParseInput(std::string_view input, Notation* out)
 {
 	Notation n;
 	std::string s = StringUtil::toUpper(StringUtil::StripWhitespace(input));
+	for (const MarkerInfo& m : Markers())
+	{
+		if (s == StringUtil::toUpper(m.input))
+		{
+			n.marker = s;
+			*out = std::move(n);
+			return true;
+		}
+	}
 	if (s.starts_with("J.") || s.starts_with("J"))
 	{
 		n.jump = true;
@@ -310,10 +345,17 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 				Notation n;
 				if (!ParseInput(step.input, &n))
 				{
-					problem(where, fmt::format("step {}: input '{}' is not numpad notation like 5M, 2H, 236L or j.H",
-									   step_no, step.input));
+					problem(where, fmt::format("step {}: input '{}' is not numpad notation like 5M, 2H, 236L or j.H "
+					                           "(or jc, djc, sj, ff)", step_no, step.input));
 					ok = false;
 					break;
+				}
+				if (!n.marker.empty())
+				{
+					// Extra notation: shown, not checked (no move ID).
+					step.id = 0;
+					c.steps.push_back(std::move(step));
+					continue;
 				}
 				if (const std::string id = field("id"); !id.empty())
 				{
@@ -347,9 +389,9 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 			}
 			if (!ok)
 				return;
-			if (c.steps.empty() || c.steps.size() > MAX_STEPS)
+			if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_STEPS)
 			{
-				problem(where, fmt::format("a challenge has 1 to {} steps", MAX_STEPS));
+				problem(where, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff)", MAX_STEPS));
 				return;
 			}
 			result.push_back(std::move(c));
@@ -1187,7 +1229,7 @@ namespace Challenges
 		std::vector<u32> ids;
 		for (const Step& st : c.steps)
 		{
-			if (st.id != NEVER_MATCHES)
+			if (st.id != NEVER_MATCHES && st.id != 0)
 				ids.push_back(st.id);
 		}
 		return ids;
@@ -1423,15 +1465,15 @@ std::string Challenges::SaveChallenge(const Challenge& c, const std::string& ori
 		Error::SetString(error, "a challenge needs a name and a character");
 		return {};
 	}
-	if (c.steps.empty() || c.steps.size() > MAX_STEPS)
+	if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_STEPS)
 	{
-		Error::SetString(error, fmt::format("a challenge has 1 to {} steps", MAX_STEPS));
+		Error::SetString(error, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff)", MAX_STEPS));
 		return {};
 	}
 	for (const Step& st : c.steps)
 	{
 		Notation n;
-		if (!ParseInput(st.input, &n) || st.id == 0 || st.id >= NEVER_MATCHES)
+		if (!ParseInput(st.input, &n) || (n.marker.empty() && (st.id == 0 || st.id >= NEVER_MATCHES)))
 		{
 			Error::SetString(error, fmt::format("step '{}' needs numpad notation and a move ID", st.input));
 			return {};
@@ -1661,7 +1703,7 @@ void Challenges::OnInputPolled()
 				if (std::exchange(s_demo_request, false))
 				{
 					// Demo: a step that never matches at the end, so the game cannot count it as cleared.
-					if (chosen->steps.size() < MAX_STEPS)
+					if (CheckedSteps(*chosen) < MAX_STEPS)
 						chosen->steps.push_back(Step{"5M", NEVER_MATCHES});
 					s_demo_running = true;
 				}
@@ -1725,7 +1767,10 @@ bool Challenges::Install()
 			return false;
 		}
 		for (const Step& st : s_pending.steps)
-			ids.push_back(st.id);
+		{
+			if (st.id != 0) // the extra notation is not checked
+				ids.push_back(st.id);
+		}
 	}
 	// Only patch the game we know: the setter must be the original (or already patched by us).
 	const u32 w0 = memRead32(SETTER);
@@ -1815,6 +1860,8 @@ namespace Challenges
 	{
 		const float gap = cell * 0.12f;
 		float w = separator ? cell * 0.45f : 0.0f;
+		if (!n.marker.empty())
+			return w + cell * (0.3f + 0.42f * static_cast<float>(n.marker.size())) + gap;
 		if (n.jump)
 			w += cell * 0.7f + gap;
 		w += static_cast<float>(n.directions.size()) * (cell * 0.82f + gap);
@@ -1854,12 +1901,17 @@ namespace Challenges
 		static constexpr ImU32 arrow = IM_COL32(190, 150, 255, 255);
 		const float gap = cell * 0.12f;
 		const float x_start = x;
+		u32 checked = 0; // moves before this step
 		for (size_t i = 0; i < steps.size(); i++)
 		{
 			Notation n;
 			if (!ParseInput(steps[i].input, &n))
 				continue;
-			const bool dim = all_dim || i < progress;
+			// A move is dimmed once it is done; the extra notation once the move after it is done. Both: the move with
+			// index "checked" has landed. (A note at the very end dims with all_dim, when the challenge is cleared.)
+			const bool dim = all_dim || checked < progress;
+			if (n.marker.empty())
+				checked++;
 			if (i > 0 && row_h > 0.0f && x + StepWidth(n, cell, true) > max_x)
 			{
 				x = x_start;
@@ -1870,6 +1922,22 @@ namespace Challenges
 				const float s = cell * 0.30f, cx = x + cell * 0.18f;
 				dl->AddTriangleFilled(ImVec2(cx - s * 0.5f, cy - s), ImVec2(cx + s * 0.5f, cy), ImVec2(cx - s * 0.5f, cy + s), Dim(tile, dim));
 				x += cell * 0.45f;
+			}
+			if (!n.marker.empty())
+			{
+				// Extra notation: a plate with its letters (JC, DJC, SJ, FF).
+				const float pw = cell * (0.3f + 0.42f * static_cast<float>(n.marker.size()));
+				dl->AddRectFilled(ImVec2(x, cy - cell * 0.36f), ImVec2(x + pw, cy + cell * 0.36f), Dim(IM_COL32(70, 40, 90, 255), dim),
+					cell * 0.18f);
+				dl->AddRect(ImVec2(x, cy - cell * 0.36f), ImVec2(x + pw, cy + cell * 0.36f), Dim(IM_COL32(200, 160, 255, 255), dim),
+					cell * 0.18f, cell * 0.05f);
+				ImFont* font = ImGui::GetFont();
+				const float fs = cell * 0.5f;
+				const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, n.marker.c_str());
+				dl->AddText(font, fs, ImVec2(x + (pw - ts.x) * 0.5f, cy - ts.y * 0.5f), Dim(IM_COL32(240, 225, 255, 255), dim),
+					n.marker.c_str());
+				x += pw + gap;
+				continue;
 			}
 			if (n.jump)
 			{
@@ -2063,7 +2131,7 @@ void Challenges::DrawOverlay()
 		demo = s_demo_running;
 	}
 	std::erase_if(ch.steps, [](const Step& st) { return st.id == NEVER_MATCHES; });
-	const u32 progress = std::min<u32>(ReadEE32(PROGRESS), static_cast<u32>(ch.steps.size()));
+	const u32 progress = std::min<u32>(ReadEE32(PROGRESS), static_cast<u32>(CheckedSteps(ch)));
 
 	// The game's bar: a black band over the full width, rows 31-57 of a 620 line picture. A long combo wraps:
 	// the band grows by one such row per extra line; the challenge name stays at the right of the first row.
