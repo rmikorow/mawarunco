@@ -277,16 +277,34 @@ void LobbyClient::heartbeat(const QString& id, const QString& token, int spectat
 				const QString guest = obj->value(QStringLiteral("guest")).toString();
 				if (IsName(guest))
 					hb.guest = guest;
+				// The joiner's address goes only to the game (hole punching); it is not shown or stored.
+				const QString guest_address = obj->value(QStringLiteral("guest_address")).toString();
+				const std::optional<int> guest_port = IntIn(obj->value(QStringLiteral("guest_port")), 1024, 65535);
+				if (IsIPv4(guest_address) && guest_port)
+				{
+					hb.guest_address = guest_address.toStdString();
+					hb.guest_port = *guest_port;
+				}
+				for (const QJsonValue& v : obj->value(QStringLiteral("watchers")).toArray())
+				{
+					const QJsonObject w = v.toObject();
+					const QString address = w.value(QStringLiteral("address")).toString();
+					const std::optional<int> port = IntIn(w.value(QStringLiteral("port")), 1024, 65535);
+					if (IsIPv4(address) && port && hb.watchers.size() < 8)
+						hb.watchers.emplace_back(address.toStdString(), *port);
+				}
 				result.value = std::move(hb);
 			}
 			done(std::move(result));
 		});
 }
 
-void LobbyClient::joinRoom(const QString& id, const std::string& name, const std::string& code,
+void LobbyClient::joinRoom(const QString& id, const std::string& name, const std::string& code, int local_port,
 	std::function<void(Result<JoinInfo>)> done)
 {
 	std::string form = fmt::format("action=join&id={}&ver={}&name={}", id.toStdString(), BuildVersion::GitHash, Encode(name));
+	if (local_port >= 1024 && local_port <= 65535)
+		form += fmt::format("&port={}", local_port);
 	if (!code.empty())
 		form += "&code=" + Encode(code);
 	post(form, [done](int status, const QByteArray& body, const QString& transport_error) {
@@ -321,9 +339,11 @@ void LobbyClient::joinRoom(const QString& id, const std::string& name, const std
 	});
 }
 
-void LobbyClient::watchRoom(const QString& id, const std::string& code, std::function<void(Result<WatchInfo>)> done)
+void LobbyClient::watchRoom(const QString& id, const std::string& code, int local_port, std::function<void(Result<WatchInfo>)> done)
 {
 	std::string form = fmt::format("action=watch&id={}&ver={}", id.toStdString(), BuildVersion::GitHash);
+	if (local_port >= 1024 && local_port <= 65535)
+		form += fmt::format("&port={}", local_port);
 	if (!code.empty())
 		form += "&code=" + Encode(code);
 	post(form, [done](int status, const QByteArray& body, const QString& transport_error) {

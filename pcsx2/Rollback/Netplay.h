@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <string>
 #include <string_view>
 
 class Error;
@@ -33,6 +34,16 @@ namespace Netplay
 	bool IsConnected();
 	/// Spectators watching the local player's match (host side, any thread).
 	u32 SpectatorCount();
+	/// Host waiting in a lobby room: the address ("ip:port") the joiner will come from, told by the lobby. The
+	/// game sends small packets there so the joiner gets through the host's router (no port forwarding).
+	/// Any thread; an empty address clears it.
+	void SetPunchTarget(std::string address);
+	/// UDP port for joining through the lobby: `preferred` (the netplay port) if it is free, as routers usually
+	/// keep the local port and the host's hole punching aims at it; else any free port; 0 if none.
+	int PickJoinPort(int preferred);
+	/// Host in a running match: a spectator the lobby announced ("ip:port"); the game opens the way through
+	/// the host's router for it (30 s). Any thread.
+	void AddSpectatorPunch(std::string address);
 
 	/// Numbers for the performance report (CPU thread). Returns false without a running session.
 	struct PerfInfo

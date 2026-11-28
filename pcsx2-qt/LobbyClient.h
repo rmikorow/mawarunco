@@ -85,6 +85,12 @@ public:
 	{
 		bool playing = false;
 		QString guest;
+		// Where the joiner's game will come from (IPv4 and UDP port), for hole punching; empty / 0 if the
+		// lobby does not know (older joiner).
+		std::string guest_address;
+		int guest_port = 0;
+		// Spectators of the last minute (IPv4, UDP port), for the same.
+		std::vector<std::pair<std::string, int>> watchers;
 	};
 
 	/// Result of a request: the value, or a message for the player.
@@ -108,8 +114,10 @@ public:
 	/// spectators: the host's current number of spectators, or -1 to leave it unchanged.
 	void heartbeat(const QString& id, const QString& token, int spectators, std::function<void(Result<Heartbeat>)> done);
 	/// Spectating: the host address of a running match.
-	void watchRoom(const QString& id, const std::string& code, std::function<void(Result<WatchInfo>)> done);
-	void joinRoom(const QString& id, const std::string& name, const std::string& code,
+	/// local_port: the UDP port the spectator's game will use (for the host's hole punching), 0 if unknown.
+	void watchRoom(const QString& id, const std::string& code, int local_port, std::function<void(Result<WatchInfo>)> done);
+	/// local_port: the UDP port this side's game will use (told to the host for hole punching), 0 if unknown.
+	void joinRoom(const QString& id, const std::string& name, const std::string& code, int local_port,
 		std::function<void(Result<JoinInfo>)> done);
 	/// The joiner never connected: lists the room again.
 	void reopenRoom(const QString& id, const QString& token);

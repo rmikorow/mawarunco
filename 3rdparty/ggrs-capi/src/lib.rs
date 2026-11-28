@@ -398,6 +398,7 @@ const HS_MAGIC: &[u8; 4] = b"FUCH";
 const HS_HELLO: u8 = 1; // joiner -> host, payload: joiner info
 const HS_WELCOME: u8 = 2; // host -> joiner, payload: host info (room settings)
 const HS_READY: u8 = 3; // joiner -> host: got the settings, GGRS starts
+const HS_PUNCH: u8 = 4; // host -> expected joiner address: opens the host's NAT for the joiner (ignored there)
 const HS_MAX_PAYLOAD: usize = 512;
 
 /// A UDP socket that exchanges one payload with the peer before the GGRS session starts on it.
@@ -406,6 +407,11 @@ const HS_MAX_PAYLOAD: usize = 512;
 /// then confirms with READY and starts GGRS. The host learns the joiner's address from its first HELLO
 /// (later packets from other addresses are ignored) and answers every HELLO; it is done on READY, or when
 /// GGRS packets from the joiner arrive (the joiner has moved on, READY was lost).
+///
+/// NAT traversal: when the lobby tells the host where the joiner will come from (ggrs_net_punch), the host
+/// sends small PUNCH packets there while it waits. They open the host's router for answers from that
+/// address, and they reach the joiner through its router as soon as the joiner's HELLO opened it, so
+/// neither side needs a port forwarding (works with the usual home routers that keep the local port).
 pub struct GgrsNet {
     socket: Option<UdpSocket>,
     peer: Option<SocketAddr>,
@@ -413,6 +419,8 @@ pub struct GgrsNet {
     remote_payload: Option<Vec<u8>>,
     done: bool,
     last_hello: Option<std::time::Instant>,
+    punch: Option<SocketAddr>,
+    last_punch: Option<std::time::Instant>,
 }
 
 fn hs_packet(kind: u8, payload: &[u8]) -> Vec<u8> {
@@ -452,6 +460,8 @@ pub extern "C" fn ggrs_net_open(local_port: u16, remote_addr: *const c_char) -> 
             remote_payload: None,
             done: false,
             last_hello: None,
+            punch: None,
+            last_punch: None,
         })),
         Err(e) => {
             set_error(format!("cannot bind UDP port {local_port}: {e}"));
@@ -538,6 +548,17 @@ pub extern "C" fn ggrs_net_poll(
         }
     }
 
+    // The host punches towards the expected joiner every 100 ms until the joiner's HELLO arrives.
+    if net.is_host && !net.done && net.remote_payload.is_none() {
+        if let Some(target) = net.punch {
+            let now = std::time::Instant::now();
+            if net.last_punch.is_none_or(|t| now.duration_since(t).as_millis() >= 100) {
+                net.last_punch = Some(now);
+                let _ = socket.send_to(&hs_packet(HS_PUNCH, &[]), target);
+            }
+        }
+    }
+
     if !net.done {
         return 0;
     }
@@ -549,6 +570,42 @@ pub extern "C" fn ggrs_net_poll(
     }
     // At least 1, so "done" is never confused with "waiting" (payloads are never empty in practice).
     payload.len().max(1) as i32
+}
+
+/// A free UDP port: `preferred` if it can be bound (0: none), else one the system picks; 0 if none.
+#[unsafe(no_mangle)]
+pub extern "C" fn ggrs_pick_udp_port(preferred: u16) -> u16 {
+    if preferred != 0 && UdpSocket::bind(("0.0.0.0", preferred)).is_ok() {
+        return preferred;
+    }
+    UdpSocket::bind("0.0.0.0:0").and_then(|s| s.local_addr()).map(|a| a.port()).unwrap_or(0)
+}
+
+/// Host only: the address the joiner will come from (told by the lobby), "ip:port". The host sends PUNCH
+/// packets there while it waits. Returns 0, or a negative value on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn ggrs_net_punch(net: *mut GgrsNet, addr: *const c_char) -> i32 {
+    // SAFETY: pointer from ggrs_net_open, not freed yet.
+    let Some(net) = (unsafe { net.as_mut() }) else { return GGRS_ERR_OTHER };
+    if addr.is_null() || !net.is_host {
+        set_error("punching is only for the host");
+        return GGRS_ERR_OTHER;
+    }
+    // SAFETY: NUL terminated string from the caller.
+    let text = unsafe { CStr::from_ptr(addr) }.to_string_lossy();
+    match text.trim().parse::<SocketAddr>() {
+        Ok(a) => {
+            if net.punch != Some(a) {
+                net.punch = Some(a);
+                net.last_punch = None;
+            }
+            0
+        }
+        Err(e) => {
+            set_error(format!("invalid address '{text}': {e}"));
+            GGRS_ERR_OTHER
+        }
+    }
 }
 
 /// Remote address learned by the handshake as "ip:port" (NUL terminated, truncated). Returns the full
@@ -931,6 +988,28 @@ pub extern "C" fn ggrs_spec_host_version(s: *mut GgrsSession, version: *const u8
     hub.borrow_mut().set_version(unsafe { std::slice::from_raw_parts(version, len) });
 }
 
+/// A spectator the lobby announced ("ip:port"): the host punches towards it for 30 s (with the pushed
+/// frames), so it gets through the host's router without a port forwarding. Returns 0 or < 0 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn ggrs_spec_host_punch(s: *mut GgrsSession, addr: *const c_char) -> i32 {
+    let Some(hub) = hub_of(s) else { return GGRS_ERR_OTHER };
+    if addr.is_null() {
+        return GGRS_ERR_OTHER;
+    }
+    // SAFETY: NUL terminated string from the caller.
+    let text = unsafe { CStr::from_ptr(addr) }.to_string_lossy();
+    match text.trim().parse::<SocketAddr>() {
+        Ok(a) => {
+            hub.borrow_mut().add_punch(a);
+            0
+        }
+        Err(e) => {
+            set_error(format!("invalid address '{text}': {e}"));
+            GGRS_ERR_OTHER
+        }
+    }
+}
+
 /// Adds the confirmed inputs of `frame` (both players, SPEC_FRAME_BYTES bytes). Frames must come in order.
 /// Returns 0, or GGRS_ERR_OTHER on a gap or without spectator support.
 #[unsafe(no_mangle)]
@@ -969,5 +1048,74 @@ pub extern "C" fn ggrs_spec_host_count(s: *mut GgrsSession) -> u32 {
 pub extern "C" fn ggrs_spec_host_end(s: *mut GgrsSession) {
     if let Some(hub) = hub_of(s) {
         hub.borrow_mut().end();
+    }
+}
+
+#[cfg(test)]
+mod punch_tests {
+    use super::*;
+    use std::ffi::CString;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn host_punches_towards_the_joiner_and_the_handshake_still_works() {
+        let joiner_port = ggrs_pick_udp_port(0);
+        assert!(joiner_port != 0);
+        let host_port = ggrs_pick_udp_port(0);
+        let any = CString::new("any").unwrap();
+        let host = ggrs_net_open(host_port, any.as_ptr());
+        assert!(!host.is_null());
+        // The joiner's socket is not open yet: punches go nowhere (like a closed router), no error.
+        let target = CString::new(format!("127.0.0.1:{joiner_port}")).unwrap();
+        assert_eq!(ggrs_net_punch(host, target.as_ptr()), 0);
+        let host_addr = CString::new(format!("127.0.0.1:{host_port}")).unwrap();
+        let joiner = ggrs_net_open(joiner_port, host_addr.as_ptr());
+        assert!(!joiner.is_null());
+        // The joiner receives the punches too: it must ignore them and finish the handshake normally.
+        let mut out = [0u8; 64];
+        let (mut host_done, mut joiner_done) = (0, 0);
+        let start = Instant::now();
+        while (host_done == 0 || joiner_done == 0) && start.elapsed() < Duration::from_secs(3) {
+            if host_done == 0 {
+                host_done = ggrs_net_poll(host, b"H".as_ptr(), 1, out.as_mut_ptr(), out.len());
+            }
+            if joiner_done == 0 {
+                joiner_done = ggrs_net_poll(joiner, b"J".as_ptr(), 1, out.as_mut_ptr(), out.len());
+            }
+            assert!(host_done >= 0 && joiner_done >= 0);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(host_done > 0 && joiner_done > 0, "handshake did not finish");
+        ggrs_net_free(host);
+        ggrs_net_free(joiner);
+    }
+
+    #[test]
+    fn punch_packets_arrive_at_the_target() {
+        let target = UdpSocket::bind("127.0.0.1:0").unwrap();
+        target.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let any = CString::new("any").unwrap();
+        let host = ggrs_net_open(ggrs_pick_udp_port(0), any.as_ptr());
+        let addr = CString::new(target.local_addr().unwrap().to_string()).unwrap();
+        assert_eq!(ggrs_net_punch(host, addr.as_ptr()), 0);
+        let mut out = [0u8; 8];
+        let mut got = 0;
+        let mut buf = [0u8; 64];
+        let start = Instant::now();
+        while got < 2 && start.elapsed() < Duration::from_secs(2) {
+            assert_eq!(ggrs_net_poll(host, b"H".as_ptr(), 1, out.as_mut_ptr(), out.len()), 0);
+            target.set_nonblocking(true).unwrap();
+            while let Ok((n, _)) = target.recv_from(&mut buf) {
+                assert_eq!(&buf[..n], &hs_packet(HS_PUNCH, &[])[..]);
+                got += 1;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(got >= 2, "no punch packets");
+        // Not for a joiner.
+        let joiner = ggrs_net_open(0, addr.as_ptr());
+        assert!(ggrs_net_punch(joiner, addr.as_ptr()) < 0);
+        ggrs_net_free(host);
+        ggrs_net_free(joiner);
     }
 }
