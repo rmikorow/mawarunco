@@ -40,6 +40,8 @@ target_sources(pcsx2-qt PRIVATE
 	QtHost.h
 	LobbyClient.cpp
 	LobbyClient.h
+	ChallengeEditor.cpp
+	ChallengeEditor.h
 	RollbackLauncher.cpp
 	RollbackLauncher.h
 	QtKeyCodes.cpp

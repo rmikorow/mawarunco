@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "RollbackLauncher.h"
+#include "ChallengeEditor.h"
 #include "LobbyClient.h"
 #include "MainWindow.h"
 #include "QtHost.h"
@@ -562,6 +563,29 @@ RollbackLauncher::RollbackLauncher()
 	m_challenge_start = make_action(tr("START CHALLENGE"));
 	m_challenge_start->setEnabled(false);
 	ch_right->addWidget(m_challenge_start);
+	QHBoxLayout* ch_actions = new QHBoxLayout();
+	m_challenge_demo = new QPushButton(tr("Play demo"), challenges_page);
+	m_challenge_demo->setObjectName(QStringLiteral("Tab"));
+	m_challenge_demo->setEnabled(false);
+	ch_actions->addWidget(m_challenge_demo);
+	m_challenge_edit = new QPushButton(tr("Edit"), challenges_page);
+	m_challenge_edit->setObjectName(QStringLiteral("Tab"));
+	m_challenge_edit->setEnabled(false);
+	ch_actions->addWidget(m_challenge_edit);
+	QPushButton* ch_editor = new QPushButton(tr("New in editor"), challenges_page);
+	ch_editor->setObjectName(QStringLiteral("Tab"));
+	ch_editor->setToolTip(tr("Build a new challenge from the character's moves."));
+	ch_actions->addWidget(ch_editor);
+	ch_actions->addStretch(1);
+	ch_right->addLayout(ch_actions);
+	connect(m_challenge_edit, &QPushButton::clicked, this, [this]() { openChallengeEditor(false); });
+	connect(ch_editor, &QPushButton::clicked, this, [this]() { openChallengeEditor(true); });
+	connect(m_challenge_demo, &QPushButton::clicked, this, [this]() {
+		const QList<QTreeWidgetItem*> sel = m_challenge_list->selectedItems();
+		const int index = sel.isEmpty() ? -1 : sel.first()->data(0, Qt::UserRole).toInt();
+		if (index >= 0 && index < static_cast<int>(m_challenges.size()))
+			startChallenge(m_challenges[static_cast<size_t>(index)], true);
+	});
 	ch_body->addLayout(ch_right, 1);
 	challenges->addLayout(ch_body, 1);
 	QHBoxLayout* ch_tools = new QHBoxLayout();
@@ -812,22 +836,6 @@ RollbackLauncher::RollbackLauncher()
 	refreshStatus();
 }
 
-// Notation for the launcher: numpad digits as arrows, the button as the game's kanji.
-static QString ChallengeInputText(const std::string& input)
-{
-	Challenges::Notation n;
-	if (!Challenges::ParseInput(input, &n))
-		return QString::fromStdString(input);
-	static const char* arrows[] = {"", "\u2199", "\u2193", "\u2198", "\u2190", "", "\u2192", "\u2196", "\u2191", "\u2197"};
-	QString s;
-	if (n.jump)
-		s += QStringLiteral("j.");
-	for (const char d : n.directions)
-		s += QString::fromUtf8(arrows[d - '0']);
-	s += (n.button == 'L') ? QStringLiteral("\u5f31") : (n.button == 'M') ? QStringLiteral("\u4e2d") : QStringLiteral("\u5f37");
-	return s;
-}
-
 void RollbackLauncher::reloadChallenges()
 {
 	std::vector<std::string> problems;
@@ -848,7 +856,12 @@ void RollbackLauncher::reloadChallenges()
 				parent->setFlags(Qt::ItemIsEnabled);
 				parent->setExpanded(true);
 			}
-			QTreeWidgetItem* item = new QTreeWidgetItem(parent, {QString::fromStdString(m_challenges[i].name)});
+			// Own challenges (custom.yaml, recorded.yaml, ...) show where they are from: an edited copy of a built-in
+			// one has the same name.
+			QString label = QString::fromStdString(m_challenges[i].name);
+			if (m_challenges[i].file != "default.yaml")
+				label += QStringLiteral("  (%1)").arg(QString::fromStdString(std::string(Path::GetFileTitle(m_challenges[i].file))));
+			QTreeWidgetItem* item = new QTreeWidgetItem(parent, {label});
 			item->setData(0, Qt::UserRole, static_cast<int>(i));
 			if (!first)
 				first = item;
@@ -874,12 +887,14 @@ void RollbackLauncher::onChallengeSelected()
 	{
 		m_challenge_info->setText(QString());
 		m_challenge_start->setEnabled(false);
+		m_challenge_edit->setEnabled(false);
+		m_challenge_demo->setEnabled(false);
 		return;
 	}
 	const Challenges::Challenge& c = m_challenges[static_cast<size_t>(index)];
 	QStringList steps;
 	for (const Challenges::Step& st : c.steps)
-		steps << ChallengeInputText(st.input).toHtmlEscaped();
+		steps << ChallengeEditor::InputText(st.input).toHtmlEscaped();
 	const QString stars = (c.difficulty > 0) ? QString(c.difficulty, QChar(0x2605)) + QString(5 - c.difficulty, QChar(0x2606)) : QString();
 	m_challenge_info->setText(
 		QStringLiteral("<div style='font-size:20px; font-weight:700; color:#f3e7c4'>%1</div>"
@@ -892,6 +907,11 @@ void RollbackLauncher::onChallengeSelected()
 			.arg(c.steps.size())
 			.arg(QString::fromStdString(c.file).toHtmlEscaped()));
 	m_challenge_start->setEnabled(!QtHost::IsVMValid());
+	m_challenge_edit->setEnabled(true);
+	const bool demo = Challenges::HasDemo(c);
+	m_challenge_demo->setEnabled(demo && !QtHost::IsVMValid());
+	m_challenge_demo->setToolTip(demo ? tr("Watch a clear of this challenge (does not count as cleared; START stops it).") :
+	                                    tr("No demo yet: clear this challenge once, then it has one."));
 }
 
 void RollbackLauncher::onStartChallenge()
@@ -902,13 +922,62 @@ void RollbackLauncher::onStartChallenge()
 		return;
 	// The game opens the character's mission select screen; there challenge mode lists all challenges of the
 	// character (starting with this one) and starts the chosen one.
-	const Challenges::Challenge& c = m_challenges[static_cast<size_t>(index)];
-	const std::string script = Challenges::BootScript(c.character);
+	startChallenge(m_challenges[static_cast<size_t>(index)], false);
+}
+
+void RollbackLauncher::startChallenge(const Challenges::Challenge& challenge, bool demo)
+{
+	if (QtHost::IsVMValid())
+	{
+		QMessageBox::information(this, windowTitle(), tr("The game is running. Close it first."));
+		return;
+	}
+	const std::string script = Challenges::BootScript(challenge.character);
 	if (script.empty())
 		return;
-	Challenges::SetMode(m_challenges, c);
+	// The game opens the character's mission select screen; there challenge mode lists all challenges of the
+	// character (starting with this one; an unsaved one from the editor is added) and starts the chosen one.
+	std::vector<Challenges::Challenge> all = m_challenges;
+	bool found = false;
+	for (Challenges::Challenge& c : all)
+	{
+		if (c.character == challenge.character && c.name == challenge.name && c.file == challenge.file)
+		{
+			c = challenge;
+			found = true;
+		}
+	}
+	if (!found)
+		all.push_back(challenge);
+	Challenges::SetMode(std::move(all), challenge);
+	if (demo)
+		Challenges::SetDemo(true);
 	if (!boot(std::string(), script.c_str()))
 		Challenges::ClearMode();
+}
+
+void RollbackLauncher::openChallengeEditor(bool new_challenge)
+{
+	if (!m_challenge_editor)
+	{
+		m_challenge_editor = new ChallengeEditor(this);
+		connect(m_challenge_editor, &ChallengeEditor::challengesChanged, this, &RollbackLauncher::reloadChallenges);
+		connect(m_challenge_editor, &ChallengeEditor::testRequested, this,
+			[this](const Challenges::Challenge& c) { startChallenge(c, false); });
+		connect(m_challenge_editor, &ChallengeEditor::demoRequested, this,
+			[this](const Challenges::Challenge& c) { startChallenge(c, true); });
+	}
+	const QList<QTreeWidgetItem*> sel = m_challenge_list->selectedItems();
+	const int index = sel.isEmpty() ? -1 : sel.first()->data(0, Qt::UserRole).toInt();
+	if (!new_challenge && index >= 0 && index < static_cast<int>(m_challenges.size()))
+		m_challenge_editor->openChallenge(m_challenges[static_cast<size_t>(index)]);
+	else
+		m_challenge_editor->newChallenge((index >= 0 && index < static_cast<int>(m_challenges.size())) ?
+											 m_challenges[static_cast<size_t>(index)].character :
+											 std::string(Challenges::Characters().front().name));
+	m_challenge_editor->show();
+	m_challenge_editor->raise();
+	m_challenge_editor->activateWindow();
 }
 
 void RollbackLauncher::loadButtonLayout()

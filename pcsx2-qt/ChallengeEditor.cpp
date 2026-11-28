@@ -1,0 +1,466 @@
+// SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+// SPDX-License-Identifier: GPL-3.0+
+
+#include "ChallengeEditor.h"
+
+#include "common/Error.h"
+
+#include <QtGui/QFont>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QGridLayout>
+#include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QListWidget>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QSpinBox>
+#include <QtWidgets/QVBoxLayout>
+
+namespace
+{
+	enum Role
+	{
+		ROLE_ID = Qt::UserRole,
+		ROLE_INPUT,
+	};
+
+	/// Palette groups by move ID (the game numbers a character's moves in this order).
+	const char* GroupOf(u32 id)
+	{
+		if (id <= 152)
+			return "NORMALS";
+		if (id < 160)
+			return "COMMAND NORMALS";
+		if (id < 192)
+			return "SPECIALS";
+		if (id < 224)
+			return "SUPERS";
+		if (id < 256)
+			return "THROWS";
+		return "FOLLOW-UPS";
+	}
+} // namespace
+
+QString ChallengeEditor::InputText(const std::string& input)
+{
+	Challenges::Notation n;
+	if (!Challenges::ParseInput(input, &n))
+		return QString::fromStdString(input);
+	static const char* arrows[] = {"", "↙", "↓", "↘", "←", "", "→", "↖", "↑", "↗"};
+	QString s;
+	if (n.jump)
+		s += QStringLiteral("j.");
+	for (const char d : n.directions)
+		s += QString::fromUtf8(arrows[d - '0']);
+	s += (n.button == 'L') ? QStringLiteral("弱") : (n.button == 'M') ? QStringLiteral("中") : QStringLiteral("強");
+	return s;
+}
+
+ChallengeEditor::ChallengeEditor(QWidget* parent)
+	: QDialog(parent, Qt::Window)
+{
+	setWindowTitle(tr("Challenge editor"));
+	setMinimumSize(860, 600);
+	// The start window's style sheet applies to this window too (child widget); only the background is its own.
+	setObjectName(QStringLiteral("ChallengeEditor"));
+	setAttribute(Qt::WA_StyledBackground, true);
+	setStyleSheet(QStringLiteral("#ChallengeEditor { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0d0a10, "
+								 "stop:0.55 #1a0c14, stop:1 #330d18); } #ChallengeEditor QLabel { color: #e9e2d6; }"));
+
+	QVBoxLayout* root = new QVBoxLayout(this);
+	root->setContentsMargins(20, 16, 20, 14);
+	root->setSpacing(10);
+
+	// ---- Challenge: character, which one, name, description, difficulty ----
+	QGridLayout* head = new QGridLayout();
+	head->setHorizontalSpacing(10);
+	head->setVerticalSpacing(6);
+	head->addWidget(new QLabel(tr("Character"), this), 0, 0);
+	m_character = new QComboBox(this);
+	for (const Challenges::Character& c : Challenges::Characters())
+		m_character->addItem(QString::fromUtf8(c.name));
+	head->addWidget(m_character, 0, 1);
+	head->addWidget(new QLabel(tr("Challenge"), this), 0, 2);
+	m_existing = new QComboBox(this);
+	m_existing->setToolTip(tr("Open a challenge of this character, or start a new one."));
+	head->addWidget(m_existing, 0, 3);
+	head->addWidget(new QLabel(tr("Name"), this), 1, 0);
+	m_name = new QLineEdit(this);
+	m_name->setMaxLength(40);
+	head->addWidget(m_name, 1, 1);
+	head->addWidget(new QLabel(tr("Difficulty"), this), 1, 2);
+	m_difficulty = new QComboBox(this);
+	m_difficulty->addItem(QStringLiteral("-"));
+	for (int i = 1; i <= 5; i++)
+		m_difficulty->addItem(QString(i, QChar(0x2605)) + QString(5 - i, QChar(0x2606)));
+	head->addWidget(m_difficulty, 1, 3);
+	head->addWidget(new QLabel(tr("Description"), this), 2, 0);
+	m_description = new QLineEdit(this);
+	m_description->setMaxLength(200);
+	head->addWidget(m_description, 2, 1, 1, 3);
+	head->setColumnStretch(1, 1);
+	head->setColumnStretch(3, 1);
+	root->addLayout(head);
+
+	// ---- Palette and combo ----
+	QHBoxLayout* body = new QHBoxLayout();
+	body->setSpacing(14);
+	QVBoxLayout* left = new QVBoxLayout();
+	QLabel* moves_label = new QLabel(tr("MOVES  -  click to add, or drag into the combo"), this);
+	moves_label->setObjectName(QStringLiteral("Section"));
+	left->addWidget(moves_label);
+	m_palette = new QListWidget(this);
+	m_palette->setDragDropMode(QAbstractItemView::DragOnly);
+	m_palette->setDefaultDropAction(Qt::CopyAction);
+	m_palette->setSelectionMode(QAbstractItemView::SingleSelection);
+	left->addWidget(m_palette, 1);
+	QHBoxLayout* manual = new QHBoxLayout();
+	m_manual_input = new QLineEdit(this);
+	m_manual_input->setPlaceholderText(tr("Input, e.g. 236M"));
+	m_manual_input->setMaxLength(16);
+	manual->addWidget(m_manual_input, 1);
+	m_manual_id = new QSpinBox(this);
+	m_manual_id->setRange(1, 0xfffe);
+	m_manual_id->setValue(145);
+	m_manual_id->setPrefix(tr("ID "));
+	manual->addWidget(m_manual_id);
+	QPushButton* manual_add = new QPushButton(tr("Add"), this);
+	manual_add->setObjectName(QStringLiteral("Tab"));
+	manual_add->setToolTip(tr("A move that is not in the list: its notation and its move ID (from the move log, F7)."));
+	manual->addWidget(manual_add);
+	left->addLayout(manual);
+	body->addLayout(left, 1);
+
+	QVBoxLayout* right = new QVBoxLayout();
+	QLabel* combo_label = new QLabel(tr("COMBO  -  drag steps to reorder"), this);
+	combo_label->setObjectName(QStringLiteral("Section"));
+	right->addWidget(combo_label);
+	m_combo = new QListWidget(this);
+	m_combo->setDragDropMode(QAbstractItemView::DragDrop);
+	m_combo->setDefaultDropAction(Qt::MoveAction);
+	m_combo->setSelectionMode(QAbstractItemView::SingleSelection);
+	right->addWidget(m_combo, 1);
+	QHBoxLayout* combo_tools = new QHBoxLayout();
+	QPushButton* remove_step = new QPushButton(tr("Remove step"), this);
+	remove_step->setObjectName(QStringLiteral("Tab"));
+	combo_tools->addWidget(remove_step);
+	QPushButton* clear_steps = new QPushButton(tr("Clear"), this);
+	clear_steps->setObjectName(QStringLiteral("Tab"));
+	combo_tools->addWidget(clear_steps);
+	combo_tools->addStretch(1);
+	right->addLayout(combo_tools);
+	body->addLayout(right, 1);
+	root->addLayout(body, 1);
+
+	// ---- Preview, as the bar in the game ----
+	m_preview = new QLabel(this);
+	m_preview->setTextFormat(Qt::PlainText);
+	m_preview->setWordWrap(true);
+	QFont preview_font = m_preview->font();
+	preview_font.setPixelSize(22);
+	m_preview->setFont(preview_font);
+	m_preview->setMinimumHeight(40);
+	root->addWidget(m_preview);
+
+	// ---- Actions ----
+	QHBoxLayout* actions = new QHBoxLayout();
+	QPushButton* new_button = new QPushButton(tr("New"), this);
+	QPushButton* save_button = new QPushButton(tr("Save"), this);
+	m_delete = new QPushButton(tr("Delete"), this);
+	QPushButton* test_button = new QPushButton(tr("Test in game"), this);
+	m_demo = new QPushButton(tr("Play demo"), this);
+	m_demo->setToolTip(tr("Plays the inputs of the first clear of this challenge (saved when someone clears it). "
+						  "It does not count as cleared. START stops it."));
+	QPushButton* close_button = new QPushButton(tr("Close"), this);
+	for (QPushButton* b : {new_button, save_button, m_delete, test_button, m_demo, close_button})
+		b->setObjectName(QStringLiteral("Tab"));
+	actions->addWidget(new_button);
+	actions->addWidget(save_button);
+	actions->addWidget(m_delete);
+	actions->addStretch(1);
+	actions->addWidget(test_button);
+	actions->addWidget(m_demo);
+	actions->addWidget(close_button);
+	root->addLayout(actions);
+	m_status = new QLabel(this);
+	m_status->setObjectName(QStringLiteral("Hint"));
+	m_status->setTextFormat(Qt::PlainText);
+	m_status->setWordWrap(true);
+	root->addWidget(m_status);
+
+	connect(m_character, &QComboBox::currentIndexChanged, this, &ChallengeEditor::onCharacterChanged);
+	connect(m_existing, &QComboBox::activated, this, &ChallengeEditor::onExistingChosen);
+	connect(m_palette, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+		if (item && (item->flags() & Qt::ItemIsEnabled) && item->data(ROLE_ID).toUInt() != 0)
+			addStep(item->data(ROLE_ID).toUInt(), item->data(ROLE_INPUT).toString().toStdString());
+	});
+	connect(manual_add, &QPushButton::clicked, this, &ChallengeEditor::addManualStep);
+	connect(m_manual_input, &QLineEdit::returnPressed, this, &ChallengeEditor::addManualStep);
+	connect(remove_step, &QPushButton::clicked, this, [this]() {
+		delete m_combo->currentItem();
+		updatePreview();
+	});
+	connect(clear_steps, &QPushButton::clicked, this, [this]() {
+		m_combo->clear();
+		updatePreview();
+	});
+	// Drops from the palette and reordering change the model; refresh texts and preview afterwards.
+	connect(m_combo->model(), &QAbstractItemModel::rowsInserted, this, [this]() { QMetaObject::invokeMethod(this, &ChallengeEditor::updatePreview, Qt::QueuedConnection); });
+	connect(m_combo->model(), &QAbstractItemModel::rowsMoved, this, [this]() { QMetaObject::invokeMethod(this, &ChallengeEditor::updatePreview, Qt::QueuedConnection); });
+	connect(new_button, &QPushButton::clicked, this, [this]() { newChallenge(m_character->currentText().toStdString()); });
+	connect(save_button, &QPushButton::clicked, this, &ChallengeEditor::save);
+	connect(m_delete, &QPushButton::clicked, this, &ChallengeEditor::remove);
+	connect(test_button, &QPushButton::clicked, this, [this]() {
+		const Challenges::Challenge c = current();
+		if (c.steps.empty())
+		{
+			setStatus(tr("Add at least one step first."), true);
+			return;
+		}
+		Q_EMIT testRequested(c);
+	});
+	connect(m_demo, &QPushButton::clicked, this, [this]() { Q_EMIT demoRequested(current()); });
+	connect(close_button, &QPushButton::clicked, this, &QWidget::close);
+
+	newChallenge(Challenges::Characters().front().name);
+}
+
+void ChallengeEditor::newChallenge(const std::string& character)
+{
+	m_filling = true;
+	m_character->setCurrentText(QString::fromStdString(character));
+	m_original_file.clear();
+	m_original_name.clear();
+	m_name->clear();
+	m_description->clear();
+	m_difficulty->setCurrentIndex(0);
+	m_combo->clear();
+	m_filling = false;
+	fillPalette();
+	fillExisting();
+	updatePreview();
+	setStatus(tr("New challenge for %1. It is saved to custom.yaml.").arg(m_character->currentText()));
+}
+
+void ChallengeEditor::openChallenge(const Challenges::Challenge& challenge)
+{
+	m_filling = true;
+	m_character->setCurrentText(QString::fromStdString(challenge.character));
+	m_original_file = challenge.file;
+	m_original_name = challenge.name;
+	m_name->setText(QString::fromStdString(challenge.name));
+	m_description->setText(QString::fromStdString(challenge.description));
+	m_difficulty->setCurrentIndex(std::clamp(challenge.difficulty, 0, 5));
+	m_combo->clear();
+	for (const Challenges::Step& st : challenge.steps)
+		addStep(st.id, st.input);
+	m_filling = false;
+	fillPalette();
+	fillExisting();
+	updatePreview();
+	setStatus((challenge.file == "default.yaml") ?
+				  tr("Built-in challenge (default.yaml): saving makes an edited copy in custom.yaml.") :
+				  tr("From %1.").arg(QString::fromStdString(challenge.file)));
+}
+
+void ChallengeEditor::onCharacterChanged()
+{
+	if (m_filling)
+		return;
+	// Another character: the moves differ, so the combo starts over.
+	newChallenge(m_character->currentText().toStdString());
+}
+
+void ChallengeEditor::fillExisting()
+{
+	std::vector<std::string> problems;
+	m_all = Challenges::LoadFolder(Challenges::Folder(), &problems);
+	m_existing->clear();
+	m_existing->addItem(tr("(new challenge)"), -1);
+	const std::string character = m_character->currentText().toStdString();
+	for (size_t i = 0; i < m_all.size(); i++)
+	{
+		if (m_all[i].character != character)
+			continue;
+		m_existing->addItem(QStringLiteral("%1  (%2)").arg(QString::fromStdString(m_all[i].name), QString::fromStdString(m_all[i].file)),
+			static_cast<int>(i));
+		if (m_all[i].file == m_original_file && m_all[i].name == m_original_name)
+			m_existing->setCurrentIndex(m_existing->count() - 1);
+	}
+	m_delete->setEnabled(!m_original_file.empty() && m_original_file != "default.yaml");
+}
+
+void ChallengeEditor::onExistingChosen()
+{
+	const int index = m_existing->currentData().toInt();
+	if (index < 0 || index >= static_cast<int>(m_all.size()))
+	{
+		newChallenge(m_character->currentText().toStdString());
+		return;
+	}
+	openChallenge(m_all[static_cast<size_t>(index)]);
+}
+
+void ChallengeEditor::fillPalette()
+{
+	m_palette->clear();
+	const std::vector<Challenges::MoveEntry> moves = Challenges::LoadMoves(m_character->currentText().toStdString());
+	if (moves.empty())
+	{
+		QListWidgetItem* hint = new QListWidgetItem(tr("No moves measured for this character yet.\nRecord combos (mission select: "
+													   "Record) or use the move log (F7), or add steps by hand below."),
+			m_palette);
+		hint->setFlags(Qt::NoItemFlags);
+		return;
+	}
+	const char* group = nullptr;
+	for (const char* g : {"NORMALS", "COMMAND NORMALS", "SPECIALS", "FOLLOW-UPS", "SUPERS", "THROWS"})
+	{
+		group = g;
+		bool header = false;
+		for (const Challenges::MoveEntry& m : moves)
+		{
+			if (std::string_view(GroupOf(m.id)) != group)
+				continue;
+			if (!header)
+			{
+				header = true;
+				QListWidgetItem* h = new QListWidgetItem(QString::fromUtf8(group), m_palette);
+				h->setFlags(Qt::NoItemFlags);
+				QFont f = h->font();
+				f.setBold(true);
+				h->setFont(f);
+			}
+			QString text = QStringLiteral("   %1    %2").arg(InputText(m.input), QString::fromStdString(m.input));
+			if (!m.note.empty())
+				text += QStringLiteral("   -  %1").arg(QString::fromStdString(m.note));
+			if (m.unsure)
+				text += QStringLiteral("   (?)");
+			QListWidgetItem* item = new QListWidgetItem(text, m_palette);
+			item->setData(ROLE_ID, m.id);
+			item->setData(ROLE_INPUT, QString::fromStdString(m.input));
+			item->setToolTip(tr("Move ID %1%2").arg(m.id).arg(m.unsure ? tr(" (not confirmed yet)") : QString()));
+			item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+		}
+	}
+}
+
+void ChallengeEditor::addStep(u32 id, const std::string& input, int row)
+{
+	QListWidgetItem* item = new QListWidgetItem();
+	item->setData(ROLE_ID, id);
+	item->setData(ROLE_INPUT, QString::fromStdString(input));
+	item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+	if (row < 0)
+		m_combo->addItem(item);
+	else
+		m_combo->insertItem(row, item);
+	updatePreview();
+}
+
+void ChallengeEditor::addManualStep()
+{
+	const std::string input = m_manual_input->text().trimmed().toStdString();
+	Challenges::Notation n;
+	if (!Challenges::ParseInput(input, &n))
+	{
+		setStatus(tr("'%1' is not numpad notation like 5M, 2H, 236L or j.H.").arg(QString::fromStdString(input)), true);
+		return;
+	}
+	addStep(static_cast<u32>(m_manual_id->value()), input);
+	m_manual_input->clear();
+}
+
+void ChallengeEditor::updatePreview()
+{
+	// Item texts (also for steps dropped from the palette, which arrive with the palette's text).
+	QStringList parts;
+	for (int i = 0; i < m_combo->count(); i++)
+	{
+		QListWidgetItem* item = m_combo->item(i);
+		const std::string input = item->data(ROLE_INPUT).toString().toStdString();
+		item->setText(QStringLiteral("%1.   %2    %3    (ID %4)")
+						  .arg(i + 1)
+						  .arg(InputText(input), QString::fromStdString(input))
+						  .arg(item->data(ROLE_ID).toUInt()));
+		parts << InputText(input);
+	}
+	m_preview->setText(parts.isEmpty() ? tr("Empty combo.") : parts.join(QStringLiteral("  ›  ")));
+	const Challenges::Challenge c = current();
+	const bool demo = !c.steps.empty() && Challenges::HasDemo(c);
+	m_demo->setEnabled(demo);
+	m_demo->setToolTip(demo ? tr("Plays the inputs of a clear of this challenge. It does not count as cleared. START stops it.") :
+	                          tr("No demo yet: clear this challenge once in the game (Test in game), then it has one."));
+}
+
+Challenges::Challenge ChallengeEditor::current() const
+{
+	Challenges::Challenge c;
+	c.character = m_character->currentText().toStdString();
+	c.name = m_name->text().trimmed().toStdString();
+	if (c.name.empty())
+		c.name = "Untitled";
+	c.description = m_description->text().trimmed().toStdString();
+	c.difficulty = m_difficulty->currentIndex();
+	c.file = m_original_file;
+	for (int i = 0; i < m_combo->count(); i++)
+	{
+		const QListWidgetItem* item = m_combo->item(i);
+		c.steps.push_back(Challenges::Step{item->data(ROLE_INPUT).toString().toStdString(), item->data(ROLE_ID).toUInt()});
+	}
+	return c;
+}
+
+void ChallengeEditor::save()
+{
+	if (m_name->text().trimmed().isEmpty())
+	{
+		setStatus(tr("Give the challenge a name first."), true);
+		m_name->setFocus();
+		return;
+	}
+	Challenges::Challenge c = current();
+	Error error;
+	const std::string file = Challenges::SaveChallenge(c, m_original_file, m_original_name, &error);
+	if (file.empty())
+	{
+		setStatus(tr("Not saved: %1").arg(QString::fromStdString(error.GetDescription())), true);
+		return;
+	}
+	m_original_file = file;
+	m_original_name = c.name;
+	fillExisting();
+	setStatus(tr("Saved to %1.").arg(QString::fromStdString(file)));
+	Q_EMIT challengesChanged();
+}
+
+void ChallengeEditor::remove()
+{
+	if (m_original_file.empty() || m_original_file == "default.yaml")
+		return;
+	if (QMessageBox::question(this, windowTitle(), tr("Delete the challenge \"%1\" from %2?")
+								  .arg(QString::fromStdString(m_original_name), QString::fromStdString(m_original_file))) !=
+		QMessageBox::Yes)
+	{
+		return;
+	}
+	Error error;
+	if (!Challenges::DeleteChallenge(m_original_file, m_character->currentText().toStdString(), m_original_name, &error))
+	{
+		setStatus(tr("Not deleted: %1").arg(QString::fromStdString(error.GetDescription())), true);
+		return;
+	}
+	const QString name = QString::fromStdString(m_original_name);
+	newChallenge(m_character->currentText().toStdString());
+	setStatus(tr("Deleted \"%1\".").arg(name));
+	Q_EMIT challengesChanged();
+}
+
+void ChallengeEditor::setStatus(const QString& text, bool error)
+{
+	m_status->setText(text);
+	m_status->setStyleSheet(error ? QStringLiteral("color:#ff8080") : QString());
+}
+
+#include "moc_ChallengeEditor.cpp"

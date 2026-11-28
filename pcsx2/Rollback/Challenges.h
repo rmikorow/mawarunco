@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+class Error;
+
 // Rollback fork: custom "Combination" missions for Fate/unlimited codes ("challenges").
 //
 // Challenges are read from YAML files in the "challenges" folder next to the program:
@@ -75,6 +77,32 @@ namespace Challenges
 	std::vector<Challenge> LoadFolder(const std::string& folder, std::vector<std::string>* errors);
 	/// The challenges folder next to the program.
 	std::string Folder();
+
+	/// Move table (challenges/moves.yaml): a character's move IDs with their notation, from the move log. Used by
+	/// the editor's palette and for the notation of recorded combos.
+	struct MoveEntry
+	{
+		u32 id = 0;
+		std::string input;
+		std::string note;
+		bool unsure = false;
+	};
+	std::vector<MoveEntry> LoadMoves(const std::string& character);
+
+	/// Editor: saves a challenge. Built-in challenges (default.yaml, replaced by updates) and new ones go to
+	/// custom.yaml; others are rewritten in their own file (comments in it are lost). original_name: the name it
+	/// had when it was opened, empty for a new one. Returns the file name it went to, empty on error.
+	std::string SaveChallenge(const Challenge& c, const std::string& original_file, const std::string& original_name,
+		Error* error);
+	/// Editor: removes a challenge from its file (not from default.yaml).
+	bool DeleteChallenge(const std::string& file, const std::string& character, const std::string& name, Error* error);
+
+	/// Demos: the inputs of a clear of a challenge from the start of the fight (challenges/demos.yaml), kept per
+	/// character and move IDs. The first clear of a challenge saves one (a shorter clear replaces it).
+	bool HasDemo(const Challenge& c);
+	/// The challenge given to SetMode starts by itself and plays its demo: the player's input is ignored (START
+	/// stops it) and the game cannot count it as cleared. UI thread, after SetMode.
+	void SetDemo(bool on);
 
 	/// Parsed notation for drawing.
 	struct Notation

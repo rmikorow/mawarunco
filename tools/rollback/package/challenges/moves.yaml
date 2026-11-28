@@ -1,0 +1,73 @@
+# Move IDs per character for Mawarunco challenges: the number the game stores in its hit history for a
+# move, with numpad notation (L/M/H). The same number can be another move for another character.
+# Measured with the move log (F7 in practice mode). status: unsure = not confirmed yet.
+version: 1
+characters:
+  Saber:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H, note: "6H and 5H are the same move"}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 157, input: 6M}
+    - {id: 224, input: 6LM, note: throw}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 256, input: 236L, note: 2nd hit (236L again)}
+    - {id: 257, input: 236M, note: 2nd hit}
+    - {id: 258, input: 236H, note: 2nd hit}
+    - {id: 259, input: 236L, note: 3rd hit}
+    - {id: 260, input: 236M, note: 3rd hit}
+    - {id: 261, input: 236H, note: 3rd hit}
+    - {id: 163, input: 214L}
+    - {id: 164, input: 214M}
+    - {id: 165, input: 214H}
+    - {id: 262, input: L, note: after 214X}
+    - {id: 263, input: H, note: after 214X}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 192, input: 236236L, note: super}
+    - {id: 193, input: 236236L, status: unsure}
+    - {id: 199, input: 214214H, status: unsure}
+  Rin:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: j.236L}
+    - {id: 164, input: j.236M}
+    - {id: 165, input: j.236H}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 169, input: 646L}
+    - {id: 170, input: 646M}
+    - {id: 171, input: 646H}
+    - {id: 257, input: H, note: after 646L}
+    - {id: 258, input: H, note: after 646M}
+    - {id: 259, input: H, note: after 646H}
+    - {id: 172, input: 214L}
+    - {id: 173, input: 214M}
+    - {id: 174, input: 214H}
+    - {id: 175, input: 22L}
+    - {id: 176, input: 22M}
+    - {id: 177, input: 22H}
+    - {id: 192, input: 236236L, note: super}
+    - {id: 195, input: 236236M, status: unsure}
+    - {id: 196, input: j.236236M, note: super}
+    - {id: 197, input: 236236H, status: unsure}

@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+// SPDX-License-Identifier: GPL-3.0+
+
+#pragma once
+
+#include "pcsx2/Rollback/Challenges.h"
+
+#include <QtWidgets/QDialog>
+
+#include <string>
+#include <vector>
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QSpinBox;
+
+// Rollback fork: challenge editor, a window of the start window (not in the game). Pick a character, then build
+// the combo from the character's measured moves (challenges/moves.yaml): click a move to add it at the end, or
+// drag it to a place in the combo; drag steps to reorder them. Saves to the challenges folder, starts the
+// challenge in the game, or plays its demo.
+class ChallengeEditor final : public QDialog
+{
+	Q_OBJECT
+
+public:
+	explicit ChallengeEditor(QWidget* parent);
+
+	/// Opens an existing challenge (its file and name are kept for saving).
+	void openChallenge(const Challenges::Challenge& challenge);
+	/// Starts a new, empty challenge for the character.
+	void newChallenge(const std::string& character);
+
+	/// Notation for display: numpad digits as arrows, the button as the game's kanji (弱 中 強).
+	static QString InputText(const std::string& input);
+
+Q_SIGNALS:
+	/// Start this challenge in the game (it does not have to be saved).
+	void testRequested(const Challenges::Challenge& challenge);
+	/// Play the demo of this challenge in the game.
+	void demoRequested(const Challenges::Challenge& challenge);
+	/// A challenge file changed.
+	void challengesChanged();
+
+private:
+	void onCharacterChanged();
+	void onExistingChosen();
+	void fillPalette();
+	void fillExisting();
+	void addStep(u32 id, const std::string& input, int row = -1);
+	void addManualStep();
+	void updatePreview();
+	Challenges::Challenge current() const;
+	void save();
+	void remove();
+	void setStatus(const QString& text, bool error = false);
+
+	QComboBox* m_character = nullptr;
+	QComboBox* m_existing = nullptr;
+	QLineEdit* m_name = nullptr;
+	QLineEdit* m_description = nullptr;
+	QComboBox* m_difficulty = nullptr;
+	QListWidget* m_palette = nullptr;
+	QListWidget* m_combo = nullptr;
+	QLineEdit* m_manual_input = nullptr;
+	QSpinBox* m_manual_id = nullptr;
+	QLabel* m_preview = nullptr;
+	QLabel* m_status = nullptr;
+	QPushButton* m_delete = nullptr;
+	QPushButton* m_demo = nullptr;
+
+	std::vector<Challenges::Challenge> m_all; // the challenges folder, for the "open" list
+	std::string m_original_file;              // file of the opened challenge (empty: new)
+	std::string m_original_name;
+	bool m_filling = false;
+};

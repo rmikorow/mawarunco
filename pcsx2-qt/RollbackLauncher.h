@@ -28,6 +28,7 @@ class QTimer;
 class QPropertyAnimation;
 class QTreeWidget;
 class LobbyClient;
+class ChallengeEditor;
 
 // Rollback fork: start window for players of the Fate/unlimited codes package. Replaces the PCSX2 main
 // window while no game runs ([UI] RollbackLauncher = true): netplay (direct IP or rooms on the lobby server),
@@ -74,6 +75,10 @@ private Q_SLOTS:
 	void reloadChallenges();
 	void onChallengeSelected();
 	void onStartChallenge();
+	/// Opens the challenge editor with the selected challenge (or a new one if none is selected / new = true).
+	void openChallengeEditor(bool new_challenge);
+	/// Starts a challenge in the game (challenge mode on the mission select screen); demo: plays its demo.
+	void startChallenge(const Challenges::Challenge& challenge, bool demo);
 
 private:
 	/// Finds BIOS and disc image and updates the status lines. Returns true if both are there.
@@ -144,6 +149,9 @@ private:
 	QLabel* m_challenge_info = nullptr;
 	QLabel* m_challenge_errors = nullptr;
 	QPushButton* m_challenge_start = nullptr;
+	QPushButton* m_challenge_edit = nullptr;
+	QPushButton* m_challenge_demo = nullptr;
+	ChallengeEditor* m_challenge_editor = nullptr;
 	std::vector<Challenges::Challenge> m_challenges;
 	QElapsedTimer m_guest_wait; // since the joiner was announced; reopen the room if they never connect
 	// Button config page: one row per action (index = action, 0 unused) with the glyph of its button.

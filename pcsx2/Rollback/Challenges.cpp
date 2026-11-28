@@ -127,6 +127,25 @@ namespace Challenges
 	static u32 s_rec_count = 0;                  // CPU thread: history entries seen
 	static std::vector<std::pair<u32, std::string>> s_rec_seen; // CPU thread: notation per move ID this session
 
+	// Demos (see HasDemo / SetDemo). s_demo_request/s_demo_auto/s_demo_running: s_mutex.
+	static bool s_demo_request = false;   // the start challenge of challenge mode plays its demo
+	static bool s_demo_auto = false;      // start it on the mission select screen without input
+	static bool s_demo_running = false;   // a demo plays in the mission
+	static std::vector<u16> s_demo_frames; // CPU thread: P1 buttons per frame from the start of the fight
+	static size_t s_demo_pos = 0;
+	static constexpr size_t DEMO_TAIL = 90; // frames without input after the recording (the combo's end is seen)
+	static u32 s_demo_best = 0;           // highest progress the demo reached (log)
+	static bool s_demo_started = false;
+	static std::vector<u16> s_cap;         // CPU thread: the current attempt's buttons (for a new demo)
+	static bool s_cap_active = false;
+	static bool s_cap_done = false;
+	static bool s_cap_prev_intro = false;  // the intro text was shown in the previous frame
+	/// The mission's intro text is up and takes input: 0x80 set, not fading in (0x20), fight not running (0x10).
+	static bool IntroReady(u32 flags) { return (flags & 0xb0) == 0x80; }
+	static constexpr size_t MAX_DEMO_FRAMES = 7200; // 2 minutes
+	static std::vector<MoveEntry> s_rec_moves;     // CPU thread: move table of the recorded character
+	static void CaptureFrame();
+
 	// Input state (CPU thread only).
 	static bool s_injecting = false;
 	static u16 s_prev_pressed = 0;
@@ -204,6 +223,8 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 	for (const FILESYSTEM_FIND_DATA& fd : files)
 	{
 		const std::string file(Path::GetFileName(fd.FileName));
+		if (file == "moves.yaml" || file == "demos.yaml")
+			continue; // data files, not challenges
 		auto problem = [&](const std::string& where, const std::string& what) {
 			if (errors)
 				errors->push_back(fmt::format("{}: {}{}", file, where.empty() ? "" : where + ": ", what));
@@ -392,6 +413,7 @@ void Challenges::SetMode(std::vector<Challenge> all, const Challenge& start)
 	s_mode = true;
 	s_recording = false;
 	s_rec_live.clear();
+	s_demo_request = s_demo_auto = s_demo_running = false;
 	s_pending_set = false;
 	s_installed = false;
 }
@@ -405,6 +427,7 @@ void Challenges::ClearMode()
 	s_on_select = false;
 	s_recording = false;
 	s_rec_live.clear();
+	s_demo_request = s_demo_auto = s_demo_running = false;
 }
 
 void Challenges::StartRecording(const std::string& character)
@@ -560,6 +583,11 @@ namespace Challenges
 	/// file fixes later recordings), else the one this session used first, else the guess.
 	static std::string KnownInput(const std::string& character, u32 id, std::string guess)
 	{
+		for (const MoveEntry& m : s_rec_moves)
+		{
+			if (m.id == id && !m.unsure)
+				return m.input;
+		}
 		{
 			std::unique_lock lock(s_mutex);
 			for (const Challenge& c : s_all)
@@ -983,7 +1011,464 @@ void Challenges::OnScriptedFrame()
 		if (recording)
 			RecordFrame();
 		CheckClear();
+		if (!recording)
+			CaptureFrame(); // tests: a scripted clear saves a demo
 	}
+}
+
+namespace Challenges
+{
+	// ---- YAML writing (the schema LoadFolder reads, flat form) ----
+
+	static std::string Quote(std::string_view text)
+	{
+		std::string out = "\"";
+		for (const char c : text)
+		{
+			if (c == '"' || c == '\\')
+				out += '\\';
+			if (c == '\n' || c == '\r')
+				out += ' ';
+			else
+				out += c;
+		}
+		return out + "\"";
+	}
+
+	static bool WriteChallengeFile(const std::string& file, const std::vector<Challenge>& list, Error* error)
+	{
+		std::string text = "# Mawarunco challenges (written by the challenge editor).\nversion: 1\nchallenges:\n";
+		for (const Challenge& c : list)
+		{
+			text += fmt::format("  - character: {}\n    name: {}\n", Quote(c.character), Quote(c.name));
+			if (!c.description.empty())
+				text += fmt::format("    description: {}\n", Quote(c.description));
+			if (c.difficulty > 0)
+				text += fmt::format("    difficulty: {}\n", c.difficulty);
+			text += "    steps:\n";
+			for (const Step& st : c.steps)
+				text += fmt::format("      - input: {}\n        id: {}\n", Quote(st.input), st.id);
+		}
+		const std::string folder = Folder();
+		FileSystem::EnsureDirectoryExists(folder.c_str(), false);
+		const std::string path = Path::Combine(folder, file);
+		const std::string temp = path + ".tmp";
+		if (!FileSystem::WriteStringToFile(temp.c_str(), text) || !FileSystem::RenamePath(temp.c_str(), path.c_str(), error))
+		{
+			if (error && !error->IsValid())
+				Error::SetString(error, fmt::format("cannot write {}", file));
+			return false;
+		}
+		return true;
+	}
+
+	/// The challenges of one file, or nothing if the file has problems (it is not rewritten then).
+	static std::optional<std::vector<Challenge>> ChallengesOfFile(const std::string& file, Error* error)
+	{
+		std::vector<std::string> problems;
+		std::vector<Challenge> all = LoadFolder(Folder(), &problems);
+		for (const std::string& p : problems)
+		{
+			if (p.starts_with(file + ":"))
+			{
+				Error::SetString(error, fmt::format("{} has a problem, fix it first: {}", file, p));
+				return std::nullopt;
+			}
+		}
+		std::erase_if(all, [&](const Challenge& c) { return c.file != file; });
+		return all;
+	}
+
+	// ---- Demos ----
+
+	struct Demo
+	{
+		std::string character;
+		std::vector<u32> ids;
+		std::vector<u16> frames;
+	};
+
+	/// Buttons per frame as "ffff*30 dfff*2 ..." (hex, active low, run length).
+	static std::string EncodeFrames(const std::vector<u16>& frames)
+	{
+		std::string out;
+		for (size_t i = 0; i < frames.size();)
+		{
+			size_t n = 1;
+			while (i + n < frames.size() && frames[i + n] == frames[i])
+				n++;
+			out += fmt::format("{}{:04x}{}", out.empty() ? "" : " ", frames[i], (n > 1) ? fmt::format("*{}", n) : std::string());
+			i += n;
+		}
+		return out;
+	}
+
+	static std::vector<u16> DecodeFrames(std::string_view text)
+	{
+		std::vector<u16> out;
+		for (const std::string_view token : StringUtil::SplitString(text, ' ', true))
+		{
+			const size_t star = token.find('*');
+			const std::optional<u32> value = StringUtil::FromChars<u32>(token.substr(0, star), 16);
+			const std::optional<u32> count = (star == std::string_view::npos) ? std::optional<u32>(1) :
+			                                                                    StringUtil::FromChars<u32>(token.substr(star + 1));
+			if (!value || !count || *value > 0xffff || *count == 0 || out.size() + *count > MAX_DEMO_FRAMES)
+				return {};
+			out.insert(out.end(), *count, static_cast<u16>(*value));
+		}
+		return out;
+	}
+
+	static std::vector<Demo> LoadDemos()
+	{
+		std::vector<Demo> demos;
+		const std::string path = Path::Combine(Folder(), "demos.yaml");
+		const std::optional<std::string> text = FileSystem::ReadFileToString(path.c_str());
+		if (!text.has_value())
+			return demos;
+		Error error;
+		std::optional<ryml::Tree> tree = ParseYAMLFromString(ryml::to_csubstr(*text), "demos.yaml", &error);
+		if (!tree.has_value())
+			return demos;
+		const ryml::ConstNodeRef root = tree->crootref();
+		if (!root.is_map() || !root.has_child("demos") || !root["demos"].is_seq())
+			return demos;
+		for (const ryml::ConstNodeRef d : root["demos"].children())
+		{
+			auto field = [&](const char* key) {
+				if (!d.is_map() || !d.has_child(ryml::to_csubstr(key)) || !d[ryml::to_csubstr(key)].has_val())
+					return std::string();
+				const ryml::csubstr v = d[ryml::to_csubstr(key)].val();
+				return std::string(v.str, v.len);
+			};
+			Demo demo;
+			demo.character = field("character");
+			for (const std::string_view id : StringUtil::SplitString(field("ids"), ' ', true))
+				demo.ids.push_back(StringUtil::FromChars<u32>(id).value_or(0));
+			demo.frames = DecodeFrames(field("frames"));
+			if (!demo.character.empty() && !demo.ids.empty() && !demo.frames.empty())
+				demos.push_back(std::move(demo));
+		}
+		return demos;
+	}
+
+	static std::vector<u32> IdsOf(const Challenge& c)
+	{
+		std::vector<u32> ids;
+		for (const Step& st : c.steps)
+		{
+			if (st.id != NEVER_MATCHES)
+				ids.push_back(st.id);
+		}
+		return ids;
+	}
+
+	static bool SaveDemo(const Demo& demo)
+	{
+		std::vector<Demo> demos = LoadDemos();
+		bool replaced = false;
+		for (Demo& d : demos)
+		{
+			if (d.character == demo.character && d.ids == demo.ids)
+			{
+				if (d.frames.size() <= demo.frames.size())
+					return false; // the saved one is as short or shorter
+				d = demo;
+				replaced = true;
+			}
+		}
+		if (!replaced)
+			demos.push_back(demo);
+		std::string text = "# Demos of Mawarunco challenges: the inputs of a clear from the start of the fight.\n"
+		                   "# Written by Mawarunco when a challenge is cleared; delete an entry to record it again.\nversion: 1\ndemos:\n";
+		for (const Demo& d : demos)
+		{
+			std::string ids;
+			for (const u32 id : d.ids)
+				ids += fmt::format("{}{}", ids.empty() ? "" : " ", id);
+			text += fmt::format("  - character: {}\n    ids: {}\n    frames: {}\n", Quote(d.character), Quote(ids),
+				Quote(EncodeFrames(d.frames)));
+		}
+		const std::string folder = Folder();
+		FileSystem::EnsureDirectoryExists(folder.c_str(), false);
+		return FileSystem::WriteStringToFile(Path::Combine(folder, "demos.yaml").c_str(), text);
+	}
+
+	/// Loads the demo of the chosen challenge for playback (CPU thread). False if there is none.
+	static bool LoadDemoFrames(const Challenge& c)
+	{
+		const std::vector<u32> ids = IdsOf(c);
+		for (Demo& d : LoadDemos())
+		{
+			if (d.character == c.character && d.ids == ids)
+			{
+				s_demo_frames = std::move(d.frames);
+				s_demo_pos = 0;
+				s_demo_best = 0;
+				s_demo_started = false;
+				return true;
+			}
+		}
+		Host::AddIconOSDMessage("ChallengeDemo", ICON_FA_TRIANGLE_EXCLAMATION,
+			"No demo for this challenge yet: clear it once to record one.", 6.0f);
+		return false;
+	}
+
+	static void StopDemo(const char* message)
+	{
+		{
+			std::unique_lock lock(s_mutex);
+			s_demo_running = false;
+		}
+		// The rest of this fight is the player's, but not from its start: no demo from it.
+		s_cap_active = false;
+		s_cap_done = true;
+		if (s_injecting)
+		{
+			Rollback::EndInputInjection();
+			s_injecting = false;
+		}
+		Host::AddIconOSDMessage("ChallengeDemo", ICON_FA_CHECK, message, 4.0f);
+		Console.WriteLn(fmt::format("Challenge: {} (progress {}, {} of {} frames)", message, s_demo_best,
+			std::min(s_demo_pos, s_demo_frames.size()), s_demo_frames.size()));
+	}
+
+	/// One frame of a demo in the mission: closes the intro text, then plays the recorded buttons.
+	static void DemoFrame()
+	{
+		if (!s_injecting)
+		{
+			Error error;
+			if (!Rollback::BeginInputInjection(&error, false))
+			{
+				StopDemo("Demo: cannot take over the input.");
+				return;
+			}
+			s_injecting = true;
+		}
+		// START on the controller stops the demo (the player gets the controller back).
+		if (!(Rollback::CaptureLocalInput(0).buttons & (1u << 11)))
+		{
+			StopDemo("Demo stopped.");
+			return;
+		}
+		Rollback::PadInput in{};
+		// The demo starts with the mission's intro text, like its recording (it closes the text itself, at the
+		// same frame: the fight then starts from exactly the same state).
+		if (!s_demo_started)
+		{
+			if (IntroReady(memRead32(GAME_FLAGS)))
+			{
+				s_demo_started = true;
+				s_demo_pos = 0;
+			}
+		}
+		if (s_demo_started)
+		{
+			s_demo_best = std::max(s_demo_best, memRead32(PROGRESS));
+			if (s_demo_pos >= s_demo_frames.size() + DEMO_TAIL)
+			{
+				StopDemo("Demo finished. Your turn.");
+				return;
+			}
+			if (s_demo_pos < s_demo_frames.size())
+				in.buttons = s_demo_frames[s_demo_pos];
+			s_demo_pos++;
+		}
+		Rollback::SetInput(0, in);
+		Rollback::SetInput(1, Rollback::PadInput{});
+	}
+
+	/// Keeps the player's buttons from the start of the fight; at the clear they become the challenge's demo.
+	static void CaptureFrame()
+	{
+		Challenge ch;
+		{
+			std::unique_lock lock(s_mutex);
+			if (!s_pending_set || !s_installed || s_demo_running)
+				return;
+			ch = s_pending;
+		}
+		if (memRead32(COND0_CHECK) != COMBINATION_CHECK)
+			return;
+		// An attempt starts when the mission's intro text appears (also after a retry): the time until the player
+		// closes it changes the state the fight starts from, so it is part of the demo.
+		const u32 flags = memRead32(GAME_FLAGS);
+		const bool intro = IntroReady(flags);
+		const bool fighting = (flags & 0x10) != 0;
+		const bool done = (memRead32(COND0) & 1) != 0;
+		if (intro && !s_cap_prev_intro)
+		{
+			s_cap_active = true;
+			s_cap_done = false;
+			s_cap.clear();
+		}
+		s_cap_prev_intro = intro;
+		if (!s_cap_active)
+			return;
+		if (!intro && !fighting && !done)
+		{
+			s_cap_active = false; // left the mission
+			return;
+		}
+		if (done)
+		{
+			s_cap_active = false;
+			s_cap_done = true;
+			Demo demo;
+			demo.character = ch.character;
+			demo.ids = IdsOf(ch);
+			demo.frames = s_cap;
+			if (!demo.frames.empty() && SaveDemo(demo))
+			{
+				Console.WriteLn(fmt::format("Challenge: demo saved ({} frames)", demo.frames.size()));
+				Host::AddIconOSDMessage("ChallengeDemo", ICON_FA_FLOPPY_DISK, "Challenge demo saved.", 4.0f);
+			}
+			return;
+		}
+		const Rollback::PadInput in = Rollback::IsInputInjectionActive() ? Rollback::GetInput(0) : Rollback::CaptureLocalInput(0);
+		u16 pressed = static_cast<u16>(~in.buttons);
+		static constexpr int STICK = 64;
+		if (in.lx < Pad::ANALOG_NEUTRAL_POSITION - STICK)
+			pressed |= 1u << 15;
+		if (in.lx > Pad::ANALOG_NEUTRAL_POSITION + STICK)
+			pressed |= 1u << 13;
+		if (in.ly < Pad::ANALOG_NEUTRAL_POSITION - STICK)
+			pressed |= 1u << 12;
+		if (in.ly > Pad::ANALOG_NEUTRAL_POSITION + STICK)
+			pressed |= 1u << 14;
+		s_cap.push_back(static_cast<u16>(~pressed));
+		if (s_cap.size() >= MAX_DEMO_FRAMES)
+		{
+			s_cap_active = false;
+			s_cap_done = true; // too long for a demo
+		}
+	}
+} // namespace Challenges
+
+std::vector<Challenges::MoveEntry> Challenges::LoadMoves(const std::string& character)
+{
+	std::vector<MoveEntry> moves;
+	const std::string path = Path::Combine(Folder(), "moves.yaml");
+	const std::optional<std::string> text = FileSystem::ReadFileToString(path.c_str());
+	if (!text.has_value())
+		return moves;
+	Error error;
+	std::optional<ryml::Tree> tree = ParseYAMLFromString(ryml::to_csubstr(*text), "moves.yaml", &error);
+	if (!tree.has_value())
+		return moves;
+	const ryml::ConstNodeRef root = tree->crootref();
+	if (!root.is_map() || !root.has_child("characters") || !root["characters"].is_map())
+		return moves;
+	for (const ryml::ConstNodeRef chr : root["characters"].children())
+	{
+		if (FindCharacter(std::string_view(chr.key().str, chr.key().len)) != character || !chr.is_seq())
+			continue;
+		for (const ryml::ConstNodeRef m : chr.children())
+		{
+			auto field = [&](const char* key) {
+				if (!m.is_map() || !m.has_child(ryml::to_csubstr(key)) || !m[ryml::to_csubstr(key)].has_val())
+					return std::string();
+				const ryml::csubstr v = m[ryml::to_csubstr(key)].val();
+				return std::string(v.str, v.len);
+			};
+			MoveEntry e;
+			e.id = StringUtil::FromChars<u32>(field("id")).value_or(0);
+			e.input = field("input");
+			e.note = field("note");
+			e.unsure = (field("status") == "unsure");
+			Notation n;
+			if (e.id > 0 && e.id < 0xffff && ParseInput(e.input, &n))
+				moves.push_back(std::move(e));
+		}
+	}
+	return moves;
+}
+
+std::string Challenges::SaveChallenge(const Challenge& c, const std::string& original_file, const std::string& original_name,
+	Error* error)
+{
+	if (c.name.empty() || FindCharacter(c.character).empty())
+	{
+		Error::SetString(error, "a challenge needs a name and a character");
+		return {};
+	}
+	if (c.steps.empty() || c.steps.size() > MAX_STEPS)
+	{
+		Error::SetString(error, fmt::format("a challenge has 1 to {} steps", MAX_STEPS));
+		return {};
+	}
+	for (const Step& st : c.steps)
+	{
+		Notation n;
+		if (!ParseInput(st.input, &n) || st.id == 0 || st.id >= NEVER_MATCHES)
+		{
+			Error::SetString(error, fmt::format("step '{}' needs numpad notation and a move ID", st.input));
+			return {};
+		}
+	}
+	// Built-in challenges come back with every update: an edited one is a copy in custom.yaml.
+	const bool in_place = !original_file.empty() && original_file != "default.yaml";
+	const std::string target = in_place ? original_file : std::string("custom.yaml");
+	std::optional<std::vector<Challenge>> list = ChallengesOfFile(target, error);
+	if (!list.has_value())
+		return {};
+	const std::string old_name = in_place && !original_name.empty() ? original_name : c.name;
+	Challenge saved = c;
+	saved.file = target;
+	bool replaced = false;
+	for (Challenge& existing : *list)
+	{
+		if (existing.character == c.character && existing.name == old_name)
+		{
+			existing = saved;
+			replaced = true;
+			break;
+		}
+	}
+	if (!replaced)
+		list->push_back(saved);
+	if (!WriteChallengeFile(target, *list, error))
+		return {};
+	return target;
+}
+
+bool Challenges::DeleteChallenge(const std::string& file, const std::string& character, const std::string& name, Error* error)
+{
+	if (file.empty() || file == "default.yaml")
+	{
+		Error::SetString(error, "built-in challenges cannot be deleted (updates bring them back)");
+		return false;
+	}
+	std::optional<std::vector<Challenge>> list = ChallengesOfFile(file, error);
+	if (!list.has_value())
+		return false;
+	const size_t before = list->size();
+	std::erase_if(*list, [&](const Challenge& c) { return c.character == character && c.name == name; });
+	if (list->size() == before)
+	{
+		Error::SetString(error, "the challenge is not in its file any more");
+		return false;
+	}
+	return WriteChallengeFile(file, *list, error);
+}
+
+bool Challenges::HasDemo(const Challenge& c)
+{
+	const std::vector<u32> ids = IdsOf(c);
+	for (const Demo& d : LoadDemos())
+	{
+		if (d.character == c.character && d.ids == ids)
+			return true;
+	}
+	return false;
+}
+
+void Challenges::SetDemo(bool on)
+{
+	std::unique_lock lock(s_mutex);
+	s_demo_request = on;
+	s_demo_auto = on;
 }
 
 bool Challenges::OwnsInput()
@@ -1002,11 +1487,27 @@ void Challenges::OnInputPolled()
 	const bool on_select = mode && memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 14;
 	if (!on_select && s_sequence < 0)
 	{
-		bool recording;
+		bool recording, demo;
 		{
 			std::unique_lock lock(s_mutex);
 			s_on_select = false;
 			recording = s_recording;
+			demo = s_demo_running;
+		}
+		if (demo && mode)
+		{
+			if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
+			{
+				DemoFrame();
+				return;
+			}
+			// Between the screens (loading): nothing to play yet, the input is the player's.
+			if (s_injecting)
+			{
+				Rollback::EndInputInjection();
+				s_injecting = false;
+			}
+			return;
 		}
 		if (s_injecting)
 		{
@@ -1018,6 +1519,8 @@ void Challenges::OnInputPolled()
 			if (recording)
 				RecordFrame();
 			CheckClear();
+			if (!recording)
+				CaptureFrame();
 		}
 		return;
 	}
@@ -1069,6 +1572,8 @@ void Challenges::OnInputPolled()
 	{
 		std::unique_lock lock(s_mutex);
 		s_on_select = true;
+		if (s_demo_running && s_demo_started)
+			s_demo_running = false; // back from the demo's mission
 		if (chr_id != s_list_character)
 		{
 			s_list_character = chr_id;
@@ -1091,6 +1596,11 @@ void Challenges::OnInputPolled()
 			}
 			if (!name.empty())
 				s_list.push_back(RECORD_ENTRY);
+			if (s_demo_auto && !s_start_name.empty() && name == s_start_character)
+			{
+				s_demo_auto = false;
+				start = true; // the demo's challenge starts by itself (the cursor is on it)
+			}
 			s_start_name.clear();
 			s_rec_character = name;
 		}
@@ -1116,11 +1626,31 @@ void Challenges::OnInputPolled()
 			{
 				chosen = s_all[s_list[s_cursor]];
 				s_recording = false;
+				if (std::exchange(s_demo_request, false))
+				{
+					// Demo: a step that never matches at the end, so the game cannot count it as cleared.
+					if (chosen->steps.size() < MAX_STEPS)
+						chosen->steps.push_back(Step{"5M", NEVER_MATCHES});
+					s_demo_running = true;
+				}
 			}
 		}
 	}
 	if (chosen.has_value())
 	{
+		bool demo;
+		{
+			std::unique_lock lock(s_mutex);
+			demo = s_demo_running;
+		}
+		if (demo && !LoadDemoFrames(*chosen))
+		{
+			std::unique_lock lock(s_mutex);
+			s_demo_running = false;
+		}
+		if (s_recording)
+			s_rec_moves = LoadMoves(chosen->character);
+		s_cap_active = s_cap_done = false;
 		SetPending(*chosen);
 		if (Install())
 			s_sequence = 0;
@@ -1449,6 +1979,12 @@ void Challenges::DrawOverlay()
 	{
 		return;
 	}
+	bool demo;
+	{
+		std::unique_lock lock(s_mutex);
+		demo = s_demo_running;
+	}
+	std::erase_if(ch.steps, [](const Step& st) { return st.id == NEVER_MATCHES; });
 	const u32 progress = std::min<u32>(ReadEE32(PROGRESS), static_cast<u32>(ch.steps.size()));
 
 	// The game's bar: a black band over the full width, rows 31-57 of a 620 line picture.
@@ -1463,7 +1999,7 @@ void Challenges::DrawOverlay()
 	// Challenge name at the right end of the band.
 	ImFont* font = ImGui::GetFont();
 	const float fs = bh * 0.55f;
-	const std::string title = done ? fmt::format("{}  -  CLEAR", ch.name) : ch.name;
+	const std::string title = demo ? fmt::format("DEMO  -  {}", ch.name) : done ? fmt::format("{}  -  CLEAR", ch.name) : ch.name;
 	const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, title.c_str());
 	const float tx = std::max(x + bh * 0.5f, x1 - ts.x - bh * 0.4f);
 	dl->AddText(font, fs, ImVec2(tx, cy - ts.y * 0.5f), done ? IM_COL32(120, 230, 120, 255) : IM_COL32(200, 162, 74, 255),

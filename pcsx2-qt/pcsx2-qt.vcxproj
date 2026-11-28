@@ -179,6 +179,7 @@
     <ClCompile Include="ShortcutCreationDialog.cpp" />
     <ClCompile Include="QtHost.cpp" />
     <ClCompile Include="RollbackLauncher.cpp" />
+    <ClCompile Include="ChallengeEditor.cpp" />
     <ClCompile Include="LobbyClient.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="PrecompiledHeader.cpp">
@@ -276,6 +277,7 @@
     <ClInclude Include="SettingWidgetBinder.h" />
     <QtMoc Include="QtHost.h" />
     <QtMoc Include="RollbackLauncher.h" />
+    <QtMoc Include="ChallengeEditor.h" />
     <QtMoc Include="LobbyClient.h" />
     <ClInclude Include="PrecompiledHeader.h" />
     <QtMoc Include="AboutDialog.h" />

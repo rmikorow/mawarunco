@@ -536,7 +536,31 @@ void BootShortcut::OnInputPolled()
 		}
 		if (step.kind == StepKind::Challenge)
 		{
-			if (step.text == "movelog")
+			if (step.text.starts_with("demomode:"))
+			{
+				// Tests: challenge mode with the N-th challenge of the character, playing its demo (as the launcher's
+				// "Play demo"); the boot shortcut has to end on the character's mission select screen.
+				const std::string rest = step.text.substr(9);
+				const size_t colon = rest.rfind(':');
+				std::string who = rest.substr(0, colon);
+				std::replace(who.begin(), who.end(), '_', ' ');
+				const u32 n = (colon == std::string::npos) ? 1 : StringUtil::FromChars<u32>(rest.substr(colon + 1)).value_or(1);
+				const std::string character = Challenges::FindCharacter(who);
+				std::vector<Challenges::Challenge> all = Challenges::LoadFolder(Challenges::Folder(), nullptr);
+				u32 seen = 0;
+				for (const Challenges::Challenge& c : all)
+				{
+					if (c.character == character && ++seen == n)
+					{
+						Challenges::SetMode(all, c);
+						Challenges::SetDemo(true);
+						break;
+					}
+				}
+				s_step++;
+				continue; // nothing to install now: challenge mode starts it from the mission select screen
+			}
+			else if (step.text == "movelog")
 			{
 				Challenges::SetMoveLog(true);
 			}
