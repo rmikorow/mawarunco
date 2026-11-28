@@ -56,6 +56,13 @@ private:
 	void save();
 	void remove();
 	void setStatus(const QString& text, bool error = false);
+	/// Undo / redo of the combo (adding, removing, moving, clearing steps).
+	std::vector<Challenges::Step> comboSteps() const;
+	void setComboSteps(const std::vector<Challenges::Step>& steps);
+	void resetHistory();
+	void undo();
+	void redo();
+	void removeSelectedStep();
 
 	QComboBox* m_character = nullptr;
 	QComboBox* m_existing = nullptr;
@@ -75,4 +82,8 @@ private:
 	std::string m_original_file;              // file of the opened challenge (empty: new)
 	std::string m_original_name;
 	bool m_filling = false;
+	std::vector<std::vector<Challenges::Step>> m_undo;
+	std::vector<std::vector<Challenges::Step>> m_redo;
+	std::vector<Challenges::Step> m_last_steps; // the combo after the last change (for the history)
+	bool m_restoring = false;
 };

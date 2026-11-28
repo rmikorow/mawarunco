@@ -6,6 +6,8 @@
 #include "common/Error.h"
 
 #include <QtGui/QFont>
+#include <QtGui/QKeySequence>
+#include <QtGui/QShortcut>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
@@ -149,6 +151,16 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	clear_steps->setObjectName(QStringLiteral("Tab"));
 	combo_tools->addWidget(clear_steps);
 	combo_tools->addStretch(1);
+	QPushButton* undo_button = new QPushButton(tr("Undo"), this);
+	undo_button->setObjectName(QStringLiteral("Tab"));
+	undo_button->setToolTip(tr("Ctrl+Z"));
+	combo_tools->addWidget(undo_button);
+	QPushButton* redo_button = new QPushButton(tr("Redo"), this);
+	redo_button->setObjectName(QStringLiteral("Tab"));
+	redo_button->setToolTip(tr("Ctrl+Y"));
+	combo_tools->addWidget(redo_button);
+	connect(undo_button, &QPushButton::clicked, this, &ChallengeEditor::undo);
+	connect(redo_button, &QPushButton::clicked, this, &ChallengeEditor::redo);
 	right->addLayout(combo_tools);
 	body->addLayout(right, 1);
 	root->addLayout(body, 1);
@@ -197,10 +209,15 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	});
 	connect(manual_add, &QPushButton::clicked, this, &ChallengeEditor::addManualStep);
 	connect(m_manual_input, &QLineEdit::returnPressed, this, &ChallengeEditor::addManualStep);
-	connect(remove_step, &QPushButton::clicked, this, [this]() {
-		delete m_combo->currentItem();
-		updatePreview();
-	});
+	connect(remove_step, &QPushButton::clicked, this, &ChallengeEditor::removeSelectedStep);
+	remove_step->setToolTip(tr("Del"));
+	// Del / Backspace remove the selected step; Ctrl+Z / Ctrl+Y undo and redo changes of the combo (in a text
+	// field they keep working on its text).
+	for (const QKeySequence& key : {QKeySequence(QKeySequence::Delete), QKeySequence(Qt::Key_Backspace)})
+		connect(new QShortcut(key, m_combo, nullptr, nullptr, Qt::WidgetShortcut), &QShortcut::activated, this, &ChallengeEditor::removeSelectedStep);
+	connect(new QShortcut(QKeySequence::Undo, this), &QShortcut::activated, this, &ChallengeEditor::undo);
+	connect(new QShortcut(QKeySequence::Redo, this), &QShortcut::activated, this, &ChallengeEditor::redo);
+	connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), this), &QShortcut::activated, this, &ChallengeEditor::redo);
 	connect(clear_steps, &QPushButton::clicked, this, [this]() {
 		m_combo->clear();
 		updatePreview();
@@ -239,6 +256,7 @@ void ChallengeEditor::newChallenge(const std::string& character)
 	m_filling = false;
 	fillPalette();
 	fillExisting();
+	resetHistory();
 	updatePreview();
 	setStatus(tr("New challenge for %1. It is saved to custom.yaml.").arg(m_character->currentText()));
 }
@@ -258,6 +276,7 @@ void ChallengeEditor::openChallenge(const Challenges::Challenge& challenge)
 	m_filling = false;
 	fillPalette();
 	fillExisting();
+	resetHistory();
 	updatePreview();
 	setStatus((challenge.file == "default.yaml") ?
 				  tr("Built-in challenge (default.yaml): saving makes an edited copy in custom.yaml.") :
@@ -387,11 +406,93 @@ void ChallengeEditor::updatePreview()
 		parts << InputText(input);
 	}
 	m_preview->setText(parts.isEmpty() ? tr("Empty combo.") : parts.join(QStringLiteral("  ›  ")));
+
+	// History: every change of the combo (also drops and moves by drag) is one undo step.
+	if (!m_filling && !m_restoring)
+	{
+		std::vector<Challenges::Step> steps = comboSteps();
+		auto same = [](const std::vector<Challenges::Step>& a, const std::vector<Challenges::Step>& b) {
+			return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
+				[](const Challenges::Step& x, const Challenges::Step& y) { return x.id == y.id && x.input == y.input; });
+		};
+		if (!same(steps, m_last_steps))
+		{
+			m_undo.push_back(std::move(m_last_steps));
+			if (m_undo.size() > 200)
+				m_undo.erase(m_undo.begin());
+			m_redo.clear();
+			m_last_steps = std::move(steps);
+		}
+	}
 	const Challenges::Challenge c = current();
 	const bool demo = !c.steps.empty() && Challenges::HasDemo(c);
 	m_demo->setEnabled(demo);
 	m_demo->setToolTip(demo ? tr("Plays the inputs of a clear of this challenge. It does not count as cleared. START stops it.") :
 	                          tr("No demo yet: clear this challenge once in the game (Test in game), then it has one."));
+}
+
+std::vector<Challenges::Step> ChallengeEditor::comboSteps() const
+{
+	std::vector<Challenges::Step> steps;
+	for (int i = 0; i < m_combo->count(); i++)
+	{
+		const QListWidgetItem* item = m_combo->item(i);
+		steps.push_back(Challenges::Step{item->data(ROLE_INPUT).toString().toStdString(), item->data(ROLE_ID).toUInt()});
+	}
+	return steps;
+}
+
+void ChallengeEditor::setComboSteps(const std::vector<Challenges::Step>& steps)
+{
+	m_restoring = true;
+	m_combo->clear();
+	for (const Challenges::Step& st : steps)
+		addStep(st.id, st.input);
+	m_last_steps = steps;
+	updatePreview();
+	// Queued refreshes from the model signals must not record the restore as a new change.
+	QMetaObject::invokeMethod(this, [this]() { m_restoring = false; }, Qt::QueuedConnection);
+}
+
+void ChallengeEditor::resetHistory()
+{
+	m_undo.clear();
+	m_redo.clear();
+	m_last_steps = comboSteps();
+}
+
+void ChallengeEditor::undo()
+{
+	if (m_undo.empty())
+		return;
+	m_redo.push_back(comboSteps());
+	std::vector<Challenges::Step> steps = std::move(m_undo.back());
+	m_undo.pop_back();
+	setComboSteps(steps);
+}
+
+void ChallengeEditor::redo()
+{
+	if (m_redo.empty())
+		return;
+	m_undo.push_back(comboSteps());
+	std::vector<Challenges::Step> steps = std::move(m_redo.back());
+	m_redo.pop_back();
+	setComboSteps(steps);
+}
+
+void ChallengeEditor::removeSelectedStep()
+{
+	// The selected step (selection and current row can differ, e.g. after keyboard or automation).
+	const QList<QListWidgetItem*> selected = m_combo->selectedItems();
+	const int row = selected.isEmpty() ? m_combo->currentRow() : m_combo->row(selected.first());
+	if (row < 0)
+		return;
+	delete m_combo->takeItem(row);
+	// Keep a step selected, so Del can remove several in a row.
+	if (m_combo->count() > 0)
+		m_combo->setCurrentRow(std::min(row, m_combo->count() - 1));
+	updatePreview();
 }
 
 Challenges::Challenge ChallengeEditor::current() const
