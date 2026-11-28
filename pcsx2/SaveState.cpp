@@ -453,7 +453,8 @@ static bool SysState_ComponentFreezeOut(SaveStateBase& writer, SysState_Componen
 	const int size = fP.size;
 	writer.PrepBlock(size);
 
-	Console.WriteLn("  Saving %s", comp.name);
+	// Rollback fork: not in the normal log; snapshots for rollback and run-ahead save every frame.
+	DevCon.WriteLn("  Saving %s", comp.name);
 
 	fP.data = writer.GetBlockPtr();
 	if (comp.freeze(FreezeAction::Save, &fP) != 0)
