@@ -38,6 +38,7 @@
 #include <memory>
 #include <optional>
 #include <atomic>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -426,6 +427,32 @@ u32 Netplay::SpectatorCount()
 	return s_spec_count.load(std::memory_order_acquire);
 }
 
+namespace Netplay
+{
+	static std::mutex s_punch_mutex;
+	static std::string s_punch_target; // from the launcher (lobby heartbeat), guarded by s_punch_mutex
+	static std::vector<std::string> s_spec_punches; // announced spectators, taken by PublishConfirmed
+} // namespace Netplay
+
+int Netplay::PickJoinPort(int preferred)
+{
+	const u16 want = (preferred >= 1024 && preferred <= 65535) ? static_cast<u16>(preferred) : 0;
+	return ggrs_pick_udp_port(want);
+}
+
+void Netplay::AddSpectatorPunch(std::string address)
+{
+	std::unique_lock lock(s_punch_mutex);
+	if (s_spec_punches.size() < 16)
+		s_spec_punches.push_back(std::move(address));
+}
+
+void Netplay::SetPunchTarget(std::string address)
+{
+	std::unique_lock lock(s_punch_mutex);
+	s_punch_target = std::move(address);
+}
+
 bool Netplay::GetPerfInfo(PerfInfo* info)
 {
 	if (!s_session || !s_was_running)
@@ -449,7 +476,7 @@ bool Netplay::Start(const Options& opts, Error* error)
 		if (!Rollback::BeginInputInjection(error, false))
 			return false;
 		const std::string version = SpectatorVersion();
-		s_spec = ggrs_spec_open(opts.remote.c_str(), reinterpret_cast<const u8*>(version.data()), version.size());
+		s_spec = ggrs_spec_open_port(opts.remote.c_str(), opts.local_port, reinterpret_cast<const u8*>(version.data()), version.size());
 		if (!s_spec)
 		{
 			Rollback::EndInputInjection();
@@ -672,6 +699,21 @@ void Netplay::ShowWaiting()
 
 void Netplay::PollRoomHandshake()
 {
+	// Host in a lobby room: punch towards the joiner (set again after a reopened socket, so every poll).
+	if (s_options.local_player == 0)
+	{
+		std::string target;
+		{
+			std::unique_lock lock(s_punch_mutex);
+			target = s_punch_target;
+		}
+		static std::string s_logged;
+		if (!target.empty() && ggrs_net_punch(s_net, target.c_str()) == 0 && target != s_logged)
+		{
+			s_logged = target;
+			Console.WriteLn("Netplay: the lobby told where the joiner comes from; opening the way through the router");
+		}
+	}
 	const std::string local = RoomPayload();
 	std::array<u8, 512> remote;
 	const s32 n = ggrs_net_poll(s_net, reinterpret_cast<const u8*>(local.data()), local.size(), remote.data(), remote.size());
@@ -1114,6 +1156,15 @@ std::string Netplay::SpectatorVersion()
 
 void Netplay::PublishConfirmed()
 {
+	// Spectators the lobby announced: open the way for them (the hub punches with every pushed frame).
+	std::vector<std::string> punches;
+	{
+		std::unique_lock lock(s_punch_mutex);
+		punches.swap(s_spec_punches);
+	}
+	for (const std::string& addr : punches)
+		ggrs_spec_host_punch(s_session, addr.c_str());
+
 	const int confirmed = ggrs_confirmed_frame(s_session);
 	while (s_spec_published <= confirmed)
 	{
@@ -1147,6 +1198,8 @@ void Netplay::SpectateStatus(const std::string& text, float seconds)
 
 bool Netplay::SpectateBeforeExecute()
 {
+	// Frames a starved spectator waits for before it plays on (about 0.1 s).
+	static constexpr u32 SPEC_REFILL = 6;
 	if (!s_spec_need)
 		return true;
 
@@ -1173,12 +1226,13 @@ bool Netplay::SpectateBeforeExecute()
 	const int host_frames = static_cast<int>(st.host_frames);
 	const int behind = host_frames - s_spec_frame;
 	// Catching up (far behind): no frame limiter, no audio, only every 15th frame shown, until close to the
-	// match. Live: a small buffer, refilled after the frames ran out, so short network hiccups do not stutter
-	// every frame; a few frames too far behind, every third frame skips the limiter (about 1.5x speed).
+	// match. Live: a buffer of about 0.1 s, refilled after the frames ran out, so network jitter does not
+	// stutter every few frames; more than a quarter second behind, every third frame skips the limiter
+	// (about 1.5x speed) to come closer again.
 	if (behind > 120)
 		s_spec_live = false;
 	const bool catching_up = !s_spec_live && behind > 12;
-	if (!catching_up && s_spec_starved && !st.ended && st.buffered < 3)
+	if (!catching_up && s_spec_starved && !st.ended && st.buffered < SPEC_REFILL)
 	{
 		Threading::Sleep(1);
 		return false;
@@ -1237,7 +1291,7 @@ bool Netplay::SpectateBeforeExecute()
 	}
 
 	ApplyFrameInputs(s_spec_frame, inputs);
-	Rollback::g_skip_throttle = catching_up || (behind > 10 && (s_spec_frame % 3) == 0);
+	Rollback::g_skip_throttle = catching_up || (behind > static_cast<int>(SPEC_REFILL) + 9 && (s_spec_frame % 3) == 0);
 	Rollback::g_skip_audio = catching_up;
 	Rollback::g_skip_present = catching_up && (s_spec_frame % 15) != 0;
 

@@ -32,6 +32,10 @@ const K_WAIT: u8 = 3;
 const K_FULL: u8 = 4;
 const K_REJECT: u8 = 5;
 const K_CHALLENGE: u8 = 7;
+/// Host -> spectator address from the lobby: opens the host's router for that spectator (ignored there).
+const K_PUNCH: u8 = 8;
+/// How long the host punches towards a spectator the lobby announced (it connects within that time).
+const PUNCH_TIME: Duration = Duration::from_secs(30);
 
 /// Both players' inputs of one frame.
 pub const SPEC_FRAME_BYTES: usize = 2 * GGRS_INPUT_SIZE;
@@ -41,6 +45,9 @@ const BATCH: usize = 24;
 const MAX_WINDOW: u8 = 8;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 const HOST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Before the first answer: longer, the host may learn about this spectator only with its next lobby
+/// heartbeat (hole punching).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn packet(kind: u8, payload: &[u8]) -> Vec<u8> {
     let mut p = Vec::with_capacity(5 + payload.len());
@@ -75,6 +82,8 @@ pub struct SpecHub {
     clients: Vec<(SocketAddr, Instant)>,
     secret: u64,
     ended: bool,
+    /// Spectator addresses from the lobby: (address, announced, last punch).
+    punches: Vec<(SocketAddr, Instant, Option<Instant>)>,
 }
 
 impl SpecHub {
@@ -91,6 +100,7 @@ impl SpecHub {
             clients: Vec::new(),
             secret: nanos ^ 0x5bd1_e995_1234_5678,
             ended: false,
+            punches: Vec::new(),
         }
     }
 
@@ -114,8 +124,36 @@ impl SpecHub {
         self.version = v.to_vec();
     }
 
+    /// A spectator the lobby announced: punch towards it for a while, until it connects.
+    pub fn add_punch(&mut self, addr: SocketAddr) {
+        if !self.punches.iter().any(|(a, _, _)| *a == addr) && !self.clients.iter().any(|(a, _)| *a == addr) {
+            self.punches.push((addr, Instant::now(), None));
+        }
+    }
+
+    /// Sends the due punches (every 100 ms per announced spectator); called with every pushed frame.
+    fn send_punches(&mut self) {
+        if self.punches.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let clients = &self.clients;
+        self.punches
+            .retain(|(a, since, _)| now.duration_since(*since) < PUNCH_TIME && !clients.iter().any(|(c, _)| c == a));
+        let packet = packet(K_PUNCH, &[]);
+        for (addr, _, last) in self.punches.iter_mut() {
+            if last.is_none_or(|t| now.duration_since(t).as_millis() >= 100) {
+                *last = Some(now);
+                if let Some(s) = &self.socket {
+                    let _ = s.send_to(&packet, *addr);
+                }
+            }
+        }
+    }
+
     /// Adds the confirmed inputs of `frame` (frames come in order). Returns false on a gap.
     pub fn push(&mut self, frame: u32, inputs: &[u8; SPEC_FRAME_BYTES]) -> bool {
+        self.send_punches();
         let len = self.frames.len() as u32;
         if frame == len {
             self.frames.push(*inputs);
@@ -258,6 +296,9 @@ pub struct GgrsSpec {
     reason: String,
     last_req: Option<Instant>,
     last_heard: Instant,
+    /// When the contiguous end last moved (a lost answer shows as no progress), and that end.
+    progress_at: Instant,
+    progress_end: u32,
 }
 
 impl GgrsSpec {
@@ -345,24 +386,37 @@ impl GgrsSpec {
         }
         let now = Instant::now();
         let have = self.contiguous_end();
+        if have != self.progress_end {
+            self.progress_end = have;
+            self.progress_at = now;
+        }
         let behind = self.host_frames.saturating_sub(have);
-        // Live: ask often for few frames. Behind: keep several batches in flight; if an answer is
-        // overdue (lost packet), ask again from the first missing frame.
-        let interval = if behind > BATCH as u32 { 10 } else { 16 };
+        let catching_up = behind > BATCH as u32;
+        let window = if catching_up { MAX_WINDOW } else { 2 };
         let Some(last) = self.last_req else {
-            return self.send_request(have, if behind > BATCH as u32 { MAX_WINDOW } else { 2 });
+            return self.send_request(have, window);
         };
         let since = now.duration_since(last).as_millis();
-        if since < interval {
+        if since < if catching_up { 10 } else { 16 } {
             return;
         }
-        let overdue = since > 150;
-        let from = if overdue || self.requested_until <= have { have } else { self.requested_until };
+        // Live: always ask from the first missing frame; the host answers with what it has (a few frames),
+        // so nothing is skipped and a lost answer costs one interval. Catching up: keep several batches in
+        // flight, but never ask beyond the host's last known frame (those frames do not exist yet), and
+        // start over from the first missing frame when the frames stop coming (lost answer).
+        let stalled = now.duration_since(self.progress_at).as_millis() > 150;
+        let from = if !catching_up || stalled || self.requested_until <= have {
+            have
+        } else {
+            self.requested_until.min(self.host_frames)
+        };
         // Do not buffer more than ~20 s ahead of playback.
-        if from.saturating_sub(self.next) > 1200 && !overdue {
+        if from.saturating_sub(self.next) > 1200 {
             return;
         }
-        let window = if behind > BATCH as u32 { MAX_WINDOW } else { 2 };
+        if catching_up && from >= self.host_frames && !stalled {
+            return; // everything the host has is requested; wait for the answers
+        }
         self.send_request(from, window);
     }
 
@@ -376,7 +430,8 @@ impl GgrsSpec {
         payload.extend_from_slice(&self.version[..self.version.len().min(200)]);
         let _ = self.socket.send_to(&packet(K_REQ, &payload), self.host);
         self.last_req = Some(Instant::now());
-        self.requested_until = from + window as u32 * BATCH as u32;
+        // Frames past the host's end do not exist yet: they are asked for again later.
+        self.requested_until = (from + window as u32 * BATCH as u32).min(self.host_frames.max(from));
     }
 }
 
@@ -384,6 +439,18 @@ impl GgrsSpec {
 /// Returns null on error.
 #[unsafe(no_mangle)]
 pub extern "C" fn ggrs_spec_open(host_addr: *const c_char, version: *const u8, version_len: usize) -> *mut GgrsSpec {
+    ggrs_spec_open_port(host_addr, 0, version, version_len)
+}
+
+/// Same as ggrs_spec_open, on the given local UDP port (0: any). Through the lobby the spectator uses a
+/// known port, so the host's hole punching hits it.
+#[unsafe(no_mangle)]
+pub extern "C" fn ggrs_spec_open_port(
+    host_addr: *const c_char,
+    local_port: u16,
+    version: *const u8,
+    version_len: usize,
+) -> *mut GgrsSpec {
     if host_addr.is_null() {
         set_error("null host address");
         return std::ptr::null_mut();
@@ -403,7 +470,11 @@ pub extern "C" fn ggrs_spec_open(host_addr: *const c_char, version: *const u8, v
         // SAFETY: the caller provides version_len bytes.
         unsafe { std::slice::from_raw_parts(version, version_len) }.to_vec()
     };
-    let bind = if host.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    let bind: SocketAddr = if host.is_ipv6() {
+        (std::net::Ipv6Addr::UNSPECIFIED, local_port).into()
+    } else {
+        (std::net::Ipv4Addr::UNSPECIFIED, local_port).into()
+    };
     let socket = match UdpSocket::bind(bind).and_then(|s| s.set_nonblocking(true).map(|_| s)) {
         Ok(s) => s,
         Err(e) => {
@@ -426,6 +497,8 @@ pub extern "C" fn ggrs_spec_open(host_addr: *const c_char, version: *const u8, v
         reason: String::new(),
         last_req: None,
         last_heard: Instant::now(),
+        progress_at: Instant::now(),
+        progress_end: 0,
     }))
 }
 
@@ -436,7 +509,8 @@ pub extern "C" fn ggrs_spec_poll(spec: *mut GgrsSpec, out: *mut GgrsSpecStatusC)
     // SAFETY: pointer from ggrs_spec_open, not freed yet.
     let Some(s) = (unsafe { spec.as_mut() }) else { return GGRS_ERR_OTHER };
     s.receive();
-    if !matches!(s.state, SPEC_REJECTED | SPEC_FULL) && Instant::now().duration_since(s.last_heard) > HOST_TIMEOUT {
+    let timeout = if s.state == SPEC_CONNECTING { CONNECT_TIMEOUT } else { HOST_TIMEOUT };
+    if !matches!(s.state, SPEC_REJECTED | SPEC_FULL) && Instant::now().duration_since(s.last_heard) > timeout {
         s.state = SPEC_TIMEOUT;
     }
     s.request();
@@ -517,5 +591,123 @@ pub extern "C" fn ggrs_spec_free(spec: *mut GgrsSpec) {
     if !spec.is_null() {
         // SAFETY: pointer from Box::into_raw, freed once.
         drop(unsafe { Box::from_raw(spec) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::ffi::CString;
+
+    /// Host producing 60 frames per second, a spectator behind a proxy with `one_way_ms` latency each way.
+    /// Returns the longest time (ms) the spectator's contiguous frames did not grow once it was live, and
+    /// the frames it had at the end against the frames the host had.
+    fn run(one_way_ms: u64, seconds: u64) -> (u128, u32, u32) {
+        let host_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        host_sock.set_nonblocking(true).unwrap();
+        let host_addr = host_sock.local_addr().unwrap();
+        let proxy = UdpSocket::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_addr = proxy.local_addr().unwrap();
+        let mut hub = SpecHub::new(Some(host_sock.try_clone().unwrap()));
+        hub.set_version(b"v");
+
+        let addr = CString::new(proxy_addr.to_string()).unwrap();
+        let spec = ggrs_spec_open(addr.as_ptr(), b"v".as_ptr(), 1);
+        assert!(!spec.is_null());
+        let mut client_addr: Option<SocketAddr> = None;
+        // (due, to, data)
+        let mut queue: VecDeque<(Instant, SocketAddr, Vec<u8>)> = VecDeque::new();
+        let delay = Duration::from_millis(one_way_ms);
+
+        let start = Instant::now();
+        let mut produced = 0u32;
+        let mut last_end = 0u32;
+        let mut last_growth = Instant::now();
+        let mut worst = 0u128;
+        let mut buf = [0u8; 4096];
+        while start.elapsed() < Duration::from_secs(seconds) {
+            // Host: one frame per 1/60 s, answers requests.
+            let due = (start.elapsed().as_micros() * 60 / 1_000_000) as u32;
+            while produced < due {
+                hub.push(produced, &[produced as u8; SPEC_FRAME_BYTES]);
+                produced += 1;
+            }
+            while let Ok((n, src)) = host_sock.recv_from(&mut buf) {
+                hub.handle(src, &buf[..n]);
+            }
+            // Proxy: client -> host and host -> client, both delayed.
+            while let Ok((n, src)) = proxy.recv_from(&mut buf) {
+                let to = if src == host_addr {
+                    client_addr.unwrap()
+                } else {
+                    client_addr = Some(src);
+                    host_addr
+                };
+                queue.push_back((Instant::now() + delay, to, buf[..n].to_vec()));
+            }
+            while queue.front().is_some_and(|(t, _, _)| *t <= Instant::now()) {
+                let (_, to, data) = queue.pop_front().unwrap();
+                let _ = proxy.send_to(&data, to);
+            }
+            // Spectator: poll, play everything that is here (playback speed is not the point here).
+            let mut st = GgrsSpecStatusC::default();
+            ggrs_spec_poll(spec, &mut st);
+            let s = unsafe { &mut *spec };
+            let end = s.contiguous_end();
+            if end != last_end {
+                // Live once within a second of the host.
+                if produced.saturating_sub(last_end) < 60 && last_end > 0 {
+                    worst = worst.max(last_growth.elapsed().as_millis());
+                }
+                last_end = end;
+                last_growth = Instant::now();
+            }
+            while ggrs_spec_take(spec, s.next, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) {}
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ggrs_spec_free(spec);
+        (worst, last_end, produced)
+    }
+
+    #[test]
+    fn host_punches_announced_spectator_until_it_connects() {
+        let host_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        host_sock.set_nonblocking(true).unwrap();
+        let mut hub = SpecHub::new(Some(host_sock.try_clone().unwrap()));
+        let spectator = UdpSocket::bind("127.0.0.1:0").unwrap();
+        spectator.set_nonblocking(true).unwrap();
+        hub.add_punch(spectator.local_addr().unwrap());
+        let mut buf = [0u8; 64];
+        let mut punches = 0;
+        for f in 0..20u32 {
+            hub.push(f, &[0; SPEC_FRAME_BYTES]);
+            std::thread::sleep(Duration::from_millis(30));
+            while let Ok((n, _)) = spectator.recv_from(&mut buf) {
+                assert_eq!(&buf[..n], &packet(K_PUNCH, &[])[..]);
+                punches += 1;
+            }
+        }
+        // 600 ms of frames, a punch every 100 ms.
+        assert!((4..=8).contains(&punches), "{punches} punches");
+        // Once the spectator is a client, no more punches.
+        hub.clients.push((spectator.local_addr().unwrap(), Instant::now()));
+        for f in 20..30u32 {
+            hub.push(f, &[0; SPEC_FRAME_BYTES]);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(spectator.recv_from(&mut buf).is_err(), "punched a connected spectator");
+    }
+
+    #[test]
+    fn live_spectator_gets_frames_steadily() {
+        for one_way in [0u64, 35] {
+            let (worst, have, produced) = run(one_way, 4);
+            println!("latency {one_way} ms each way: longest gap {worst} ms, have {have} of {produced} frames");
+            // Frames come at least every request interval plus the round trip (plus scheduling slack).
+            assert!(worst < (16 + 2 * one_way as u128) + 60, "gap {worst} ms");
+            assert!(produced - have < 15, "spectator fell behind: {have} of {produced}");
+        }
     }
 }
