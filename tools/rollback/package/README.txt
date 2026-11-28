@@ -16,7 +16,8 @@ With the zip package instead, do a) and b) below (or choose both files in
 the start window with "Browse...").
 
 a) BIOS: copy the BIOS file of your own PS2 (4 MB, usually .bin) into the
-   "bios" folder.
+   "bios" folder. Only the Japanese BIOS v1.00 (SCPH-10000) works: all
+   players need exactly the same BIOS.
 
 b) Game: copy your disc image of Fate/unlimited codes (SLPM-55108, from your
    own disc) into the "game" folder. .iso, .chd, .cso and .bin/.cue work.
@@ -97,9 +98,11 @@ To end a game: close the game window; the start window comes back.
 ---------------
 
 - Both players boot the game from their own copy; no game data is sent. So
-  both need the same BIOS version and game. The start window warns if your
-  BIOS is another version than the organizer's. If the players' BIOS
-  versions differ, a warning appears right after connecting.
+  both need the same BIOS and game. Another BIOS version boots into a
+  slightly different game (memory and timing), and the two games would run
+  apart from the first second. So the start window accepts only the
+  Japanese BIOS v1.00 (SCPH-10000), and a connection between different
+  BIOS versions is refused.
 - Memory cards are off. That is intentional: online, both games must be
   exactly the same. Settings changed in the game's menus are therefore not
   saved; the button config in the start window is.

@@ -1,16 +1,15 @@
 # Builds the netplay test package from the fork's Release build.
 #
-#   .\tools\rollback\make-netplay-package.ps1 -ReferenceBios <bios .bin>
+#   .\tools\rollback\make-netplay-package.ps1
 #
 # Output: dist\Mawarunco-v<version>.zip (version from the git tag of HEAD), built in dist\.staging\ (private to this script, deleted and
 # recreated on every run; to test the package, unzip it somewhere else). The package contains the emulator, sanitized
 # settings with the start window switched on, the guide, licenses and the fork's source patch. It never
-# contains a BIOS or a disc image; the reference BIOS is only used to compute a hash for the start window.
+# contains a BIOS or a disc image (the start window and the installer accept only the Japanese BIOS v1.00,
+# identified by its MD5).
 # The disc image is not checked: any dump of the game is accepted. There is no start savestate: both
 # players boot their own copy with the boot shortcut straight to the chosen mode.
 param(
-    # BIOS the start window compares against (only its MD5 and file name go into the package).
-    [Parameter(Mandatory = $true)][string]$ReferenceBios,
     # Microsoft.VC143.CRT folder; found through vswhere when empty.
     [string]$VcRedistDir = '',
     # Folder of the cargo home (for the GGRS license files); derived when empty.
@@ -140,9 +139,7 @@ $settings = @($settings) + @(
     '[Launcher]',
     'Delay = 1',
     'Rollback = 2',
-    'Port = 7000',
-    "ReferenceBios = $(Split-Path $ReferenceBios -Leaf)",
-    "ReferenceBiosMD5 = $((Get-FileHash $ReferenceBios -Algorithm MD5).Hash)"
+    'Port = 7000'
 )
 $settings | Set-Content (Join-Path $out 'inis\PCSX2.ini') -Encoding UTF8
 $check = Get-Content (Join-Path $out 'inis\PCSX2.ini') -Raw

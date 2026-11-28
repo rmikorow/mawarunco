@@ -78,6 +78,33 @@ static constexpr int DEFAULT_ROLLBACK = 2;
 static constexpr int MAX_DELAY = 3;
 static constexpr int MAX_ROLLBACK = 8;
 static constexpr s64 BIOS_SIZE = 4 * 1024 * 1024;
+// The one BIOS Mawarunco runs with: Japan v01.00 (SCPH-10000). Rollback needs both players to compute the same
+// game bit for bit, and another BIOS version boots into different memory and timing, so every other BIOS is
+// refused (identified by the MD5 of the file; only the hash is here, never the BIOS).
+static constexpr const char* REQUIRED_BIOS_MD5 = "ACF4730CEB38AC9D8C7D8E21F2614600";
+static constexpr const char* REQUIRED_BIOS_TEXT = "Japan v1.00 (SCPH-10000)";
+
+/// MD5 of a file as upper case hex, empty if it cannot be read.
+static std::string FileMD5(const std::string& path)
+{
+	const std::optional<std::vector<u8>> data = FileSystem::ReadBinaryFile(path.c_str());
+	if (!data.has_value())
+		return {};
+	MD5Digest md5;
+	md5.Update(data->data(), static_cast<u32>(data->size()));
+	u8 digest[16] = {};
+	md5.Final(digest);
+	std::string hex;
+	for (const u8 b : digest)
+		hex += fmt::format("{:02X}", b);
+	return hex;
+}
+
+static bool IsRequiredBios(const std::string& path)
+{
+	return FileSystem::GetPathFileSize(path.c_str()) == BIOS_SIZE &&
+		   StringUtil::Strcasecmp(FileMD5(path).c_str(), REQUIRED_BIOS_MD5) == 0;
+}
 
 // Common 4:3 resolutions for the display page (the game is 4:3).
 static constexpr std::array<std::pair<int, int>, 12> RESOLUTIONS = {{{640, 480}, {800, 600}, {960, 720}, {1024, 768},
@@ -1065,72 +1092,49 @@ RollbackLauncher::~RollbackLauncher() = default;
 
 bool RollbackLauncher::refreshStatus()
 {
-	// BIOS: the configured file if it is there, otherwise the first 4 MB file in the BIOS folder.
+	// BIOS: only the required one (REQUIRED_BIOS_MD5). The configured file if it is that BIOS, otherwise the
+	// first file in the BIOS folder that is.
 	m_bios_file.clear();
-	std::string description;
-	auto check_bios = [&description](const std::string& path) {
-		u32 version, region;
-		std::string zone;
-		return IsBIOS(path.c_str(), version, description, region, zone);
-	};
 	const std::string configured = Host::GetBaseStringSettingValue("Filenames", "BIOS", "");
-	if (!configured.empty() && check_bios(Path::Combine(EmuFolders::Bios, configured)))
-	{
+	if (!configured.empty() && IsRequiredBios(Path::Combine(EmuFolders::Bios, configured)))
 		m_bios_file = configured;
-	}
-	else
+	std::string other_bios; // description of a PS2 BIOS that is not the required one
+	if (m_bios_file.empty())
 	{
 		FileSystem::FindResultsArray files;
 		FileSystem::FindFiles(EmuFolders::Bios.c_str(), "*", FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_SORT_BY_NAME, &files);
 		for (const FILESYSTEM_FIND_DATA& fd : files)
 		{
-			if (fd.Size == BIOS_SIZE && check_bios(fd.FileName))
+			if (fd.Size != BIOS_SIZE)
+				continue;
+			if (IsRequiredBios(fd.FileName))
 			{
 				m_bios_file = std::string(Path::GetFileName(fd.FileName));
 				break;
 			}
+			u32 version, region;
+			std::string description, zone;
+			if (other_bios.empty() && IsBIOS(fd.FileName.c_str(), version, description, region, zone))
+				other_bios = description;
 		}
 	}
 
 	if (m_bios_file.empty())
 	{
+		// Region and version of the other BIOS only: "USA v02.00(14/06/2004)" -> "USA v02.00".
+		QString other = QString::fromStdString(other_bios);
+		other = other.left(other.indexOf(QLatin1Char('('))).trimmed();
 		m_bios_status->setText(QStringLiteral("<span style='color:#ff6b6b'>&#9679;</span> ") +
-							   tr("BIOS missing - choose your BIOS file"));
+							   (other_bios.empty() ? tr("BIOS missing - needs Japan v1.00") :
+													 tr("BIOS %1 not supported - needs Japan v1.00").arg(other.toHtmlEscaped())));
+		m_bios_status->setToolTip(tr("Mawarunco runs only with the PS2 BIOS %1. All players must use the same BIOS: another "
+									 "BIOS version makes online games desync.")
+									  .arg(QLatin1String(REQUIRED_BIOS_TEXT)));
 	}
 	else
 	{
-		// Netplay boots each player's own BIOS: a different version can make the two games differ. The
-		// package stores the MD5 and name of the organizer's BIOS (identification only, not security).
-		const std::string reference_md5 = Host::GetBaseStringSettingValue(SECTION, "ReferenceBiosMD5", "");
-		const std::string reference = Host::GetBaseStringSettingValue(SECTION, "ReferenceBios", "");
-		bool differs = false;
-		if (!reference_md5.empty())
-		{
-			const std::optional<std::vector<u8>> data =
-				FileSystem::ReadBinaryFile(Path::Combine(EmuFolders::Bios, m_bios_file).c_str());
-			u8 digest[16] = {};
-			if (data.has_value())
-			{
-				MD5Digest md5;
-				md5.Update(data->data(), static_cast<u32>(data->size()));
-				md5.Final(digest);
-			}
-			std::string hex;
-			for (const u8 b : digest)
-				hex += fmt::format("{:02X}", b);
-			differs = StringUtil::Strcasecmp(hex.c_str(), reference_md5.c_str()) != 0;
-		}
-		// Region and version only, e.g. "Japan v01.00(17/01/2000)".
-		const QStringList words = QString::fromStdString(description).split(QLatin1Char(' '), Qt::SkipEmptyParts);
-		const QString short_description = words.mid(0, 2).join(QLatin1Char(' '));
-		m_bios_status->setText(differs ?
-								   QStringLiteral("<span style='color:#f0b429'>&#9679;</span> ") +
-									   tr("BIOS %1 - another version than the organizer's, online games may desync")
-										   .arg(short_description.toHtmlEscaped()) :
-								   QStringLiteral("<span style='color:#6fd08c'>&#9679;</span> BIOS %1").arg(short_description.toHtmlEscaped()));
-		m_bios_status->setToolTip(
-			differs ? tr("%1\nOrganizer: %2").arg(QString::fromStdString(m_bios_file), QString::fromStdString(reference)) :
-					  QString::fromStdString(m_bios_file));
+		m_bios_status->setText(QStringLiteral("<span style='color:#6fd08c'>&#9679;</span> BIOS %1").arg(QLatin1String(REQUIRED_BIOS_TEXT)));
+		m_bios_status->setToolTip(QString::fromStdString(m_bios_file));
 	}
 
 	// Game: the chosen disc image ([Launcher] GamePath, set by the installer or "Browse..."), otherwise the
@@ -1210,6 +1214,14 @@ void RollbackLauncher::onBrowseBios()
 	if (!IsBIOS(path.c_str(), version, description, region, zone))
 	{
 		QMessageBox::warning(this, windowTitle(), tr("This file is not a PS2 BIOS."));
+		return;
+	}
+	if (!IsRequiredBios(path))
+	{
+		QMessageBox::warning(this, windowTitle(),
+			tr("This BIOS (%1) is not supported.\n\nMawarunco needs the PS2 BIOS %2. All players must use the same "
+			   "BIOS: another BIOS version makes online games desync.")
+				.arg(QString::fromStdString(description), QLatin1String(REQUIRED_BIOS_TEXT)));
 		return;
 	}
 	// Copied next to the emulator, so the setup keeps working when the original file moves.
@@ -1362,7 +1374,7 @@ void RollbackLauncher::onCreateRoomClicked()
 		return;
 	if (!refreshStatus())
 	{
-		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing (see below)."));
+		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing or not supported (see below)."));
 		return;
 	}
 	const std::string name = lobbyName();
@@ -1477,7 +1489,7 @@ void RollbackLauncher::onJoinRoomClicked()
 	}
 	if (!refreshStatus())
 	{
-		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing (see below)."));
+		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing or not supported (see below)."));
 		return;
 	}
 	const std::string name = lobbyName();
@@ -1537,7 +1549,7 @@ void RollbackLauncher::onWatchMatchClicked()
 	}
 	if (!refreshStatus())
 	{
-		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing (see below)."));
+		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing or not supported (see below)."));
 		return;
 	}
 	const QTreeWidgetItem* item = m_match_list->selectedItems().first();
@@ -1641,7 +1653,7 @@ bool RollbackLauncher::boot(const std::string& netplay_spec, const char* shortcu
 {
 	if (!refreshStatus())
 	{
-		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing (see below)."));
+		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing or not supported (see below)."));
 		return false;
 	}
 	if (QtHost::IsVMValid())
