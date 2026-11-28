@@ -420,7 +420,8 @@ RollbackLauncher::RollbackLauncher()
 	online->addLayout(create_row);
 	online->addWidget(make_hint(tr("The room list shows your name, country and settings, never your IP address. The player who "
 								   "joins your room gets your IP address to connect to you, as with a direct connection. "
-								   "Hosting needs UDP port %1 forwarded in your router.")
+								   "Rooms usually work without a port forwarding; if the other player cannot connect, forward UDP port %1 in "
+								   "your router.")
 									.arg(port)));
 	online->addSpacing(10);
 
@@ -1412,6 +1413,9 @@ void RollbackLauncher::sendHeartbeat()
 		return;
 	}
 	const int spectators = Netplay::IsConnected() ? static_cast<int>(Netplay::SpectatorCount()) : -1;
+	// Waiting: often, so the host learns quickly where a joiner comes from (hole punching). Playing: rarely.
+	// Spectators may come any time; 5 s in a match keeps their wait short (they wait up to 30 s).
+	m_room_heartbeat->setInterval(Netplay::IsConnected() ? 5000 : 3000);
 	m_lobby->heartbeat(m_room_id, m_room_token, spectators, [this, id = m_room_id](LobbyClient::Result<LobbyClient::Heartbeat> result) {
 		if (id != m_room_id)
 			return; // answer for a room that is already closed
@@ -1420,6 +1424,13 @@ void RollbackLauncher::sendHeartbeat()
 			// Keep trying; the lobby drops the room after 30 s without heartbeat.
 			Console.Warning(fmt::format("Lobby: heartbeat failed: {}", result.error.toStdString()));
 			return;
+		}
+		if (result.value->playing && !result.value->guest_address.empty() && !Netplay::IsConnected())
+			Netplay::SetPunchTarget(fmt::format("{}:{}", result.value->guest_address, result.value->guest_port));
+		if (Netplay::IsConnected())
+		{
+			for (const auto& [address, port] : result.value->watchers)
+				Netplay::AddSpectatorPunch(fmt::format("{}:{}", address, port));
 		}
 		if (result.value->playing && !result.value->guest.isEmpty() && result.value->guest != m_room_guest)
 		{
@@ -1437,6 +1448,7 @@ void RollbackLauncher::sendHeartbeat()
 				fmt::format("Lobby: {} did not connect. Your room is open again.", m_room_guest.toStdString()),
 				Host::OSD_INFO_DURATION);
 			m_lobby->reopenRoom(m_room_id, m_room_token);
+			Netplay::SetPunchTarget({});
 			m_room_guest.clear();
 			m_guest_wait.invalidate();
 		}
@@ -1446,6 +1458,7 @@ void RollbackLauncher::sendHeartbeat()
 void RollbackLauncher::closeOwnRoom()
 {
 	m_room_heartbeat->stop();
+	Netplay::SetPunchTarget({});
 	if (m_room_id.isEmpty())
 		return;
 	m_lobby->closeRoom(m_room_id, m_room_token);
@@ -1491,7 +1504,8 @@ void RollbackLauncher::onJoinRoomClicked()
 	m_create_room_button->setEnabled(false);
 	m_join_room_button->setEnabled(false);
 	m_rooms_status->setText(tr("Joining ..."));
-	m_lobby->joinRoom(id, name, code, [this](LobbyClient::Result<LobbyClient::JoinInfo> result) {
+	const int local_port = Netplay::PickJoinPort(Host::GetBaseIntSettingValue(SECTION, "Port", DEFAULT_PORT));
+	m_lobby->joinRoom(id, name, code, local_port, [this, local_port](LobbyClient::Result<LobbyClient::JoinInfo> result) {
 		if (!result.value)
 		{
 			m_create_room_button->setEnabled(true);
@@ -1503,7 +1517,10 @@ void RollbackLauncher::onJoinRoomClicked()
 		}
 		// Same as JOIN in the direct tab, with the address from the lobby (not shown, not stored).
 		const LobbyClient::JoinInfo& info = *result.value;
-		if (!boot(fmt::format("join={}:{},delay={},rollback={},boot", info.address, info.port, info.delay, info.rollback), nullptr))
+		const std::string port_option = (local_port > 0) ? fmt::format(",port={}", local_port) : std::string();
+		if (!boot(fmt::format("join={}:{}{},delay={},rollback={},boot", info.address, info.port, port_option, info.delay,
+					  info.rollback),
+				nullptr))
 		{
 			m_create_room_button->setEnabled(true);
 			m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
@@ -1548,7 +1565,8 @@ void RollbackLauncher::onWatchMatchClicked()
 	}
 	m_watch_button->setEnabled(false);
 	m_rooms_status->setText(tr("Connecting as a spectator ..."));
-	m_lobby->watchRoom(id, code, [this](LobbyClient::Result<LobbyClient::WatchInfo> result) {
+	const int local_port = Netplay::PickJoinPort(Host::GetBaseIntSettingValue(SECTION, "Port", DEFAULT_PORT));
+	m_lobby->watchRoom(id, code, local_port, [this, local_port](LobbyClient::Result<LobbyClient::WatchInfo> result) {
 		if (!result.value)
 		{
 			m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty());
@@ -1559,7 +1577,8 @@ void RollbackLauncher::onWatchMatchClicked()
 		}
 		// The address from the lobby is not shown or stored.
 		const LobbyClient::WatchInfo& info = *result.value;
-		if (!boot(fmt::format("spectate={}:{},boot", info.address, info.port), nullptr))
+		const std::string port_option = (local_port > 0) ? fmt::format(",port={}", local_port) : std::string();
+		if (!boot(fmt::format("spectate={}:{}{},boot", info.address, info.port, port_option), nullptr))
 			m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty());
 	});
 }

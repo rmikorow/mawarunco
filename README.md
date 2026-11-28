@@ -29,7 +29,7 @@ the game.
 
 | | |
 |---|---|
-| **Rollback netplay** | Direct connection, no VPN. The host forwards one UDP port; joining needs nothing. The host decides input delay (0–8) and rollback depth (1–8). Built on [GGRS](https://github.com/gschup/ggrs). |
+| **Rollback netplay** | Direct connection, no VPN. Through the room list usually no port forwarding (hole punching); a direct IP connection needs one UDP port forwarded on the host. The host decides input delay (0–8) and rollback depth (1–8). Built on [GGRS](https://github.com/gschup/ggrs). |
 | **Rooms** | A list of open rooms in the start window: create a room (open or with a code), or join one with a click. No typing of IP addresses; the list never shows them. |
 | **Spectators** | Up to 4 per match, also in a match that already runs: the spectator's game catches up at high speed, then shows the match live. Running matches are listed under the rooms. |
 | **Low input latency** | Input-to-screen latency went from 33.6 ms to 10.6 ms: each frame is presented before the frame limiter sleeps, and 1 frame of run-ahead hides the game's internal lag. Run-ahead works offline and online. |
@@ -55,7 +55,11 @@ the game.
      public IP address; the other player enters it and clicks *JOIN*.
    - **Watch:** pick a match under *Matches* and click *WATCH MATCH*, or enter
      the host's IP address and click *WATCH*.
-   - Hosting needs UDP port 7000 forwarded in the router, with rooms too.
+   - Rooms usually need no port forwarding: the lobby tells the host where
+     the other player and spectators come from, and the host's game opens
+     the way through the router (UDP hole punching). If a connection still
+     fails (some providers' networks), the host forwards UDP port 7000.
+   - Direct (IP) hosting needs UDP port 7000 forwarded in the router.
 
 Both players need the same Mawarunco version and the same BIOS version.
 Windows SmartScreen may warn because the files are not signed ("More info" →
@@ -68,7 +72,13 @@ This repository is public so that anyone can check what the program does.
 - **Network:** two parts were added, netplay and the room list.
 - **Netplay:**
   - Active only during an online session.
-  - It opens one UDP port: 7000 on the host; any free port when joining.
+  - It opens one UDP port: 7000 on the host; when joining or watching
+    through the room list 7000 too if free (else any free port), so the
+    host's hole punching can reach it; any free port for direct joins.
+  - Hole punching: while it waits, the host sends small packets (5 bytes,
+    no content) to the address the lobby gave it for the joiner, and for
+    30 seconds to each announced spectator. They only open the host's
+    router for answers from that address.
   - Over it go a short handshake (program version, input delay, rollback
     depth) and then GGRS messages, which carry controller input (18 bytes
     per player and frame) and checksums.
@@ -89,12 +99,16 @@ This repository is public so that anyone can check what the program does.
     certificates are checked; the server refuses plain HTTP.
   - The launcher sends: program version, your player name, the country you
     chose (optional), input delay, rollback depth, port and a room code if
-    you set one. The lobby sees your IP address like any web server.
+    you set one; when joining or watching, your UDP port. The lobby sees your IP address like any web server.
   - The list shows names and settings, never IP addresses. A host's address
     goes only to the one player who joins and to up to 4 spectators who
     click *WATCH MATCH* (with the right code, if set).
     The address is stored encrypted and deleted with the room, at the
     latest 30 seconds after the host leaves.
+  - For hole punching, the joiner's and spectators' IP addresses and ports
+    go to the room's host only (it would see them with the first packet
+    anyway). Stored encrypted as well: the joiner's with the room,
+    spectators' for one minute.
   - Everything the lobby sends is checked against a fixed format; the
     launcher only uses names, numbers and one IPv4 address from it.
   - Code: [`pcsx2-qt/LobbyClient.cpp`](pcsx2-qt/LobbyClient.cpp) (client),

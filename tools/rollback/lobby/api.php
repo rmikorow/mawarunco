@@ -5,9 +5,11 @@
 //   GET  ?action=list&ver=<build>                          open rooms and running matches of this build
 //                                                          (never IP addresses), players online
 //   POST action=create  ver, name, delay, rollback, port, [code], [country]   -> id, token
-//   POST action=heartbeat  id, token, [spectators]         keeps the room listed -> status, guest
-//   POST action=join    id, ver, name, [code]              -> host address, port, delay, rollback
-//   POST action=watch   id, ver, [code]                    spectate: -> host address, port (up to 4 spectators,
+//   POST action=heartbeat  id, token, [spectators]         keeps the room listed -> status, guest, and once a
+//                                                          player joined: guest_address, guest_port; watchers
+//                                                          (spectators of the last minute: address, port)
+//   POST action=join    id, ver, name, [code], [port]      -> host address, port, delay, rollback
+//   POST action=watch   id, ver, [code], [port]            spectate: -> host address, port (up to 4 spectators,
 //                                                          the host's game enforces the limit)
 //   POST action=reopen  id, token                          the joiner did not connect: list the room again
 //   POST action=close   id, token
@@ -18,7 +20,14 @@
 // Stored per room: host name, the country the host chose to show (optional; no IP lookup), room settings,
 // the host's IP address and port (only to hand them to the joiner), a hash of the room code and of the
 // host's token. Rooms disappear 30 s after the host's last
-// heartbeat, together with the IP address. The IP address is stored encrypted (AES-256-GCM, key derived
+// heartbeat, together with the IP address.
+//
+// No port forwarding: the joiner sends its local UDP port with join; its IP address (encrypted like the
+// host's) and that port go to the room's host only, with the heartbeat (the host's token proves it). The
+// host's game then sends packets towards the joiner while the joiner sends towards the host, which opens
+// both routers (UDP hole punching). The host would learn the joiner's address with the first packet
+// anyway; the lobby keeps it only while the room exists. Spectators the same way (their address and port
+// go to the host for one minute, so the host's game can open the way for them too). The IP address is stored encrypted (AES-256-GCM, key derived
 // from the secret in the config), so the database alone does not reveal it; a keyed hash of it finds the
 // host's previous room. Rate limits keep a hash of the client IP with a key that changes every day, for at
 // most an hour. Nothing else is stored or logged by this script.
@@ -39,6 +48,7 @@ const VER_PATTERN = '/^[0-9a-f]{40}$/';
 const ID_PATTERN = '/^[0-9a-f]{16}$/';
 const TOKEN_PATTERN = '/^[0-9a-f]{64}$/';
 const MAX_SPECTATORS = 4;
+const WATCHER_TIMEOUT = 60;     // seconds a spectator's address is kept for the host's hole punching
 
 // Requests per client IP and window: [limit, seconds].
 const LIMITS = [
@@ -110,6 +120,27 @@ function optional_param(string $key, string $pattern): ?string
         fail(400, "invalid value: $key");
     }
     return $value;
+}
+
+function optional_int_param(string $key, int $min, int $max): ?int
+{
+    $value = optional_param($key, '/^[0-9]{1,5}$/');
+    if ($value === null) {
+        return null;
+    }
+    $number = (int) $value;
+    if ($number < $min || $number > $max) {
+        fail(400, "value out of range: $key");
+    }
+    return $number;
+}
+
+/// An address the other player can reach: IPv4 (netplay is IPv4 only), public unless the config allows
+/// private addresses (tests on a LAN).
+function reachable_ipv4(array $config, string $ip): bool
+{
+    $flags = FILTER_FLAG_IPV4 | (empty($config['allow_private_hosts']) ? FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE : 0);
+    return filter_var($ip, FILTER_VALIDATE_IP, $flags) !== false;
 }
 
 function int_param(string $key, int $min, int $max): int
@@ -228,6 +259,8 @@ function cleanup(PDO $pdo): void
     $pdo->prepare('DELETE FROM mwr_rooms WHERE (status = ? AND last_seen < ?) OR (status = ? AND last_seen < ?)')
         ->execute(['open', $now - ROOM_TIMEOUT, 'playing', $now - PLAYING_TIMEOUT]);
     $pdo->prepare('DELETE FROM mwr_limits WHERE window_start < ?')->execute([$now - 3600]);
+    $pdo->prepare('DELETE FROM mwr_watchers WHERE created < ? OR room_id NOT IN (SELECT id FROM mwr_rooms)')
+        ->execute([$now - WATCHER_TIMEOUT]);
 }
 
 function owned_room(PDO $pdo): array
@@ -316,8 +349,7 @@ switch ($action) {
         $country = optional_param('country', COUNTRY_PATTERN);
         $ip = client_ip();
         // Netplay is IPv4 only, and the address must be reachable from the internet.
-        $flags = FILTER_FLAG_IPV4 | (empty($config['allow_private_hosts']) ? FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE : 0);
-        if (!filter_var($ip, FILTER_VALIDATE_IP, $flags)) {
+        if (!reachable_ipv4($config, $ip)) {
             fail(422, 'hosting needs a public IPv4 address');
         }
         // One room per IP address: a new room replaces the old one.
@@ -339,13 +371,32 @@ switch ($action) {
         $spectators = optional_param('spectators', '/^[0-' . MAX_SPECTATORS . ']$/');
         $pdo->prepare('UPDATE mwr_rooms SET last_seen = ?, spectators = ? WHERE id = ?')
             ->execute([$now, $spectators === null ? (int) $room['spectators'] : (int) $spectators, $room['id']]);
-        respond(200, ['ok' => true, 'status' => $room['status'], 'guest' => $room['guest_name']]);
+        $reply = ['ok' => true, 'status' => $room['status'], 'guest' => $room['guest_name']];
+        if ($room['status'] === 'playing' && $room['guest_ip'] !== null && $room['guest_port'] !== null) {
+            $guest = decrypt_ip($config, $room['guest_ip']);
+            if ($guest !== null) {
+                $reply['guest_address'] = $guest;
+                $reply['guest_port'] = (int) $room['guest_port'];
+            }
+        }
+        $watchers = $pdo->prepare('SELECT ip, port FROM mwr_watchers WHERE room_id = ? AND created >= ? ORDER BY created DESC LIMIT '
+            . (2 * MAX_SPECTATORS));
+        $watchers->execute([$room['id'], $now - WATCHER_TIMEOUT]);
+        $reply['watchers'] = [];
+        foreach ($watchers as $watcher) {
+            $address = decrypt_ip($config, $watcher['ip']);
+            if ($address !== null) {
+                $reply['watchers'][] = ['address' => $address, 'port' => (int) $watcher['port']];
+            }
+        }
+        respond(200, $reply);
 
     case 'join':
         $id = param('id', ID_PATTERN);
         $ver = param('ver', VER_PATTERN);
         $name = param('name', NAME_PATTERN);
         $code = optional_param('code', CODE_PATTERN);
+        $guest_port = optional_int_param('port', 1024, 65535);
         rate_limit($pdo, $client, 'join_fail', false);
         $query = $pdo->prepare('SELECT * FROM mwr_rooms WHERE id = ?');
         $query->execute([$id]);
@@ -360,9 +411,12 @@ switch ($action) {
             rate_limit($pdo, $client, 'join_fail');
             fail(403, 'wrong room code');
         }
-        // Only one joiner: the first one takes the room.
-        $take = $pdo->prepare('UPDATE mwr_rooms SET status = ?, guest_name = ? WHERE id = ? AND status = ?');
-        $take->execute(['playing', $name, $id, 'open']);
+        // Only one joiner: the first one takes the room. Its address is kept for the host (hole punching)
+        // when it said which port it uses and the address is one the host can reach.
+        $guest_ip = client_ip();
+        $punch = $guest_port !== null && reachable_ipv4($config, $guest_ip);
+        $take = $pdo->prepare('UPDATE mwr_rooms SET status = ?, guest_name = ?, guest_ip = ?, guest_port = ? WHERE id = ? AND status = ?');
+        $take->execute(['playing', $name, $punch ? encrypt_ip($config, $guest_ip) : null, $punch ? $guest_port : null, $id, 'open']);
         if ($take->rowCount() !== 1) {
             fail(404, 'the room is gone or already playing');
         }
@@ -377,6 +431,7 @@ switch ($action) {
         $id = param('id', ID_PATTERN);
         $ver = param('ver', VER_PATTERN);
         $code = optional_param('code', CODE_PATTERN);
+        $watcher_port = optional_int_param('port', 1024, 65535);
         rate_limit($pdo, $client, 'join_fail', false);
         $query = $pdo->prepare('SELECT * FROM mwr_rooms WHERE id = ?');
         $query->execute([$id]);
@@ -398,13 +453,20 @@ switch ($action) {
         if ($address === null) {
             fail(500, 'room data unreadable');
         }
+        // For the host's hole punching (see the top): this spectator's address and port, for a minute.
+        $watcher_ip = client_ip();
+        if ($watcher_port !== null && reachable_ipv4($config, $watcher_ip)) {
+            $pdo->prepare('INSERT INTO mwr_watchers (room_id, ip, port, created) VALUES (?, ?, ?, ?)')
+                ->execute([$room['id'], encrypt_ip($config, $watcher_ip), $watcher_port, $now]);
+        }
         respond(200, ['ok' => true, 'address' => $address, 'port' => (int) $room['host_port'], 'host' => $room['host_name'],
             'guest' => $room['guest_name'] ?? '']);
 
     case 'reopen':
         // The host's game saw no connection from the joiner: back into the list for the next player.
         $room = owned_room($pdo);
-        $pdo->prepare('UPDATE mwr_rooms SET status = ?, guest_name = NULL, last_seen = ? WHERE id = ? AND status = ?')
+        $pdo->prepare('UPDATE mwr_rooms SET status = ?, guest_name = NULL, guest_ip = NULL, guest_port = NULL, last_seen = ?
+            WHERE id = ? AND status = ?')
             ->execute(['open', $now, $room['id'], 'playing']);
         respond(200, ['ok' => true]);
 

@@ -82,6 +82,11 @@ typedef struct GgrsNet GgrsNet;
 GgrsNet* ggrs_net_open(uint16_t local_port, const char* remote_addr);
 int32_t ggrs_net_poll(GgrsNet* net, const uint8_t* local, size_t local_len, uint8_t* out, size_t out_len);
 size_t ggrs_net_peer_address(GgrsNet* net, char* buf, size_t buf_len);
+/* Host only: where the joiner will come from ("ip:port", from the lobby). The host sends small packets there
+ * while it waits, so the joiner gets through the host's router without a port forwarding. 0 or < 0 on error. */
+int32_t ggrs_net_punch(GgrsNet* net, const char* addr);
+/* A free UDP port: `preferred` if it can be bound (0: none preferred), else one the system picks; 0 if none. */
+uint16_t ggrs_pick_udp_port(uint16_t preferred);
 GgrsSession* ggrs_p2p_start_net(GgrsNet* net, const GgrsP2PConfig* cfg);
 void ggrs_net_free(GgrsNet* net);
 
@@ -120,6 +125,8 @@ size_t ggrs_peer_address(GgrsSession* s, char* buf, size_t buf_len);
 void ggrs_spec_host_version(GgrsSession* s, const uint8_t* version, size_t len);
 /// Confirmed inputs of `frame` (GGRS_SPEC_FRAME_BYTES), in frame order. Returns 0 or GGRS_ERR_OTHER.
 int32_t ggrs_spec_host_push(GgrsSession* s, uint32_t frame, const uint8_t* inputs);
+/* A spectator the lobby announced ("ip:port"): punched towards for 30 s, so it needs no port forwarding. */
+int32_t ggrs_spec_host_punch(GgrsSession* s, const char* addr);
 /// Checksum of the state at the start of `frame`, for the spectators' sync check.
 void ggrs_spec_host_checksum(GgrsSession* s, uint32_t frame, uint64_t lo, uint64_t hi);
 uint32_t ggrs_spec_host_count(GgrsSession* s);
@@ -135,6 +142,8 @@ typedef struct GgrsSpecStatusC
 	bool ended;           ///< the host's session has ended
 } GgrsSpecStatusC;
 GgrsSpec* ggrs_spec_open(const char* host_addr, const uint8_t* version, size_t version_len);
+/* Same on a given local UDP port (0: any), so the host's hole punching can aim at it. */
+GgrsSpec* ggrs_spec_open_port(const char* host_addr, uint16_t local_port, const uint8_t* version, size_t version_len);
 int32_t ggrs_spec_poll(GgrsSpec* spec, GgrsSpecStatusC* out);
 bool ggrs_spec_take(GgrsSpec* spec, uint32_t frame, uint8_t* inputs_out, bool* has_checksum, uint64_t* checksum_lo, uint64_t* checksum_hi);
 size_t ggrs_spec_reason(GgrsSpec* spec, char* buf, size_t buf_len);
