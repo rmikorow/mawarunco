@@ -37,15 +37,15 @@ characters:
     - {id: 199, input: 214214H, status: unsure}
   Rin:
     - {id: 144, input: 5L}
-    - {id: 145, input: 5M}
+    - {id: 145, input: 5M, note: "6M and 5M are the same move"}
     - {id: 146, input: 5H}
     - {id: 147, input: 2L}
     - {id: 148, input: 2M}
-    - {id: 149, input: 2H}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
     - {id: 150, input: j.L}
     - {id: 151, input: j.M}
-    - {id: 152, input: j.H}
-    - {id: 157, input: 6H}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 157, input: 6H, note: "her only command normal"}
     - {id: 160, input: 236L}
     - {id: 161, input: 236M}
     - {id: 162, input: 236H}
