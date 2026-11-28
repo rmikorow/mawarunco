@@ -109,7 +109,11 @@ function Convert-SettingsLine([string]$section, [string]$line) {
         'Folders' { if ($line -match '^Bios = ') { return 'Bios = bios' } }
         'Filenames' { if ($line -match '^BIOS = ') { return 'BIOS = ' } }
         'GameList' { if ($line -match '^RecursivePaths = ') { return $null } }
-        'SPU2/Output' { if ($line -match '^OutputMuted = ') { return 'OutputMuted = false' } }
+        # Sound on, at 20 % for new installations (updates keep the player's settings file).
+        'SPU2/Output' {
+            if ($line -match '^OutputMuted = ') { return 'OutputMuted = false' }
+            if ($line -match '^StandardVolume = ') { return 'StandardVolume = 20' }
+        }
         'Hotkeys' { if ($line -match '^RollbackSelfTest') { return $null } }
         'EmuCore/Rollback' { if ($line -notmatch '^(DeterministicEEBlocks|DeterministicIOPBlocks) = ') { return $null } }
         'Pad2' { if ($line -match '^Type = ') { return 'Type = DualShock2' } }
