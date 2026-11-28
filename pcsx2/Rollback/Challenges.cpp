@@ -146,6 +146,35 @@ namespace Challenges
 	static std::vector<MoveEntry> s_rec_moves;     // CPU thread: move table of the recorded character
 	static void CaptureFrame();
 
+	// Magic gauge (fighter + 0x248 maximum, + 0x24C current, floats; 3.0 = three bars). The combo missions set
+	// both to 0, so supers would never come out: challenge missions keep player 1's gauge full, like practice
+	// mode's MAGIC GAUGE RECOVER. Written before every frame in all challenge missions (also while recording and
+	// in demos), so demos stay exact.
+	static constexpr u32 FIGHTER_GAUGE_MAX = 0x248;
+	static constexpr u32 FIGHTER_GAUGE = 0x24c;
+	static void FillGauge()
+	{
+		{
+			std::unique_lock lock(s_mutex);
+			if (!s_pending_set || !s_installed)
+				return;
+		}
+		for (u32 i = 0; i < 10; i++)
+		{
+			const u32 f = memRead32(FIGHTER_SLOTS + i * 8);
+			if (!f || memRead32(f + 4) != 0)
+				continue;
+			u32 max = memRead32(f + FIGHTER_GAUGE_MAX);
+			if (std::bit_cast<float>(max) < 1.0f)
+			{
+				max = std::bit_cast<u32>(3.0f);
+				memWrite32(f + FIGHTER_GAUGE_MAX, max);
+			}
+			memWrite32(f + FIGHTER_GAUGE, max);
+			return;
+		}
+	}
+
 	// Input state (CPU thread only).
 	static bool s_injecting = false;
 	static u16 s_prev_pressed = 0;
@@ -1008,6 +1037,7 @@ void Challenges::OnScriptedFrame()
 	}
 	if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
 	{
+		FillGauge();
 		if (recording)
 			RecordFrame();
 		CheckClear();
@@ -1498,6 +1528,7 @@ void Challenges::OnInputPolled()
 		{
 			if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
 			{
+				FillGauge();
 				DemoFrame();
 				return;
 			}
@@ -1516,6 +1547,7 @@ void Challenges::OnInputPolled()
 		}
 		if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
 		{
+			FillGauge();
 			if (recording)
 				RecordFrame();
 			CheckClear();
@@ -1778,18 +1810,61 @@ namespace Challenges
 namespace Challenges
 {
 	/// Draws a combo (steps as icons) from x, vertically centred on cy; returns the x after it.
-	static float DrawCombo(ImDrawList* dl, float x, float cy, float cell, const std::vector<Step>& steps, u32 progress, bool all_dim)
+	/// Width of one step on the bar (with the separator in front of it unless it is the first).
+	static float StepWidth(const Notation& n, float cell, bool separator)
+	{
+		const float gap = cell * 0.12f;
+		float w = separator ? cell * 0.45f : 0.0f;
+		if (n.jump)
+			w += cell * 0.7f + gap;
+		w += static_cast<float>(n.directions.size()) * (cell * 0.82f + gap);
+		return w + cell + gap;
+	}
+
+	/// Rows the combo needs between x and max_x (it wraps before a step that does not fit).
+	static int ComboRows(const std::vector<Step>& steps, float x, float max_x, float cell)
+	{
+		int rows = 1;
+		float cur = x;
+		bool first = true;
+		for (const Step& st : steps)
+		{
+			Notation n;
+			if (!ParseInput(st.input, &n))
+				continue;
+			const float sw = StepWidth(n, cell, !first);
+			if (!first && cur + sw > max_x)
+			{
+				rows++;
+				cur = x;
+			}
+			cur += sw;
+			first = false;
+		}
+		return rows;
+	}
+
+	/// Draws the combo from x on the row centred at cy; a step that would pass max_x starts the next row
+	/// (row_h lower). Returns the x where the last row ends.
+	static float DrawCombo(ImDrawList* dl, float x, float cy, float cell, const std::vector<Step>& steps, u32 progress, bool all_dim,
+		float max_x = FLT_MAX, float row_h = 0.0f)
 	{
 		ImFont* kanji = ImGuiManager::GetChallengeFont();
 		static constexpr ImU32 tile = IM_COL32(110, 110, 118, 255);
 		static constexpr ImU32 arrow = IM_COL32(190, 150, 255, 255);
 		const float gap = cell * 0.12f;
+		const float x_start = x;
 		for (size_t i = 0; i < steps.size(); i++)
 		{
 			Notation n;
 			if (!ParseInput(steps[i].input, &n))
 				continue;
 			const bool dim = all_dim || i < progress;
+			if (i > 0 && row_h > 0.0f && x + StepWidth(n, cell, true) > max_x)
+			{
+				x = x_start;
+				cy += row_h;
+			}
 			if (i > 0)
 			{
 				const float s = cell * 0.30f, cx = x + cell * 0.18f;
@@ -1906,7 +1981,8 @@ namespace Challenges
 				line_start = cut + 1;
 			}
 			text(56, 426, 17, cream, desc);
-			DrawCombo(dl, X(56), Y(500), h * (30.0f / 620.0f), c.steps, 0, false);
+			const float cell = h * (30.0f / 620.0f);
+			DrawCombo(dl, X(56), Y(500), cell, c.steps, 0, false, X(628), cell * 1.15f);
 		}
 		text(56, 538, 14, grey, "UP / DOWN  choose      CIRCLE  start      CROSS  back");
 	}
@@ -1953,16 +2029,18 @@ void Challenges::DrawOverlay()
 		if (ReadEE32(GAME_MODE) != 8 || ReadEE32(SCENE) != 12 || !(ReadEE32(GAME_FLAGS) & 0x10))
 			return;
 		const float top = y0 + h * (31.0f / 620.0f);
-		const float bottom = y0 + h * (58.0f / 620.0f);
-		const float bh = bottom - top;
+		const float bh = h * (27.0f / 620.0f);
 		const float cy = top + bh * 0.5f;
 		ImDrawList* dl = ImGui::GetBackgroundDrawList();
-		dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(0, 0, 0, 255));
 		ImFont* font = ImGui::GetFont();
 		const float fs = bh * 0.55f;
+		const float msg_w = message.empty() ? 0.0f : font->CalcTextSizeA(fs, FLT_MAX, 0.0f, message.c_str()).x + bh * 0.8f;
+		const float cx0 = x0 + bh * 2.6f, cmax = std::max(x1 - msg_w - bh * 0.3f, x0 + (x1 - x0) * 0.5f);
+		const int rows = ComboRows(live, cx0, cmax, bh * 0.86f);
+		dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, top + bh * static_cast<float>(rows)), IM_COL32(0, 0, 0, 255));
 		dl->AddCircleFilled(ImVec2(x0 + bh * 0.6f, cy), bh * 0.22f, IM_COL32(230, 40, 50, 255));
 		dl->AddText(font, fs, ImVec2(x0 + bh * 1.0f, cy - fs * 0.6f), IM_COL32(230, 40, 50, 255), "REC");
-		DrawCombo(dl, x0 + bh * 2.6f, cy, bh * 0.86f, live, 0, false);
+		DrawCombo(dl, cx0, cy, bh * 0.86f, live, 0, false, cmax, bh);
 		if (!message.empty())
 		{
 			const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, message.c_str());
@@ -1987,21 +2065,22 @@ void Challenges::DrawOverlay()
 	std::erase_if(ch.steps, [](const Step& st) { return st.id == NEVER_MATCHES; });
 	const u32 progress = std::min<u32>(ReadEE32(PROGRESS), static_cast<u32>(ch.steps.size()));
 
-	// The game's bar: a black band over the full width, rows 31-57 of a 620 line picture.
+	// The game's bar: a black band over the full width, rows 31-57 of a 620 line picture. A long combo wraps:
+	// the band grows by one such row per extra line; the challenge name stays at the right of the first row.
 	const float top = y0 + h * (31.0f / 620.0f);
-	const float bottom = y0 + h * (58.0f / 620.0f);
-	const float bh = bottom - top;
+	const float bh = h * (27.0f / 620.0f);
 	ImDrawList* dl = ImGui::GetBackgroundDrawList();
-	dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(0, 0, 0, 255));
 	const float cy = top + bh * 0.5f;
-	const float x = DrawCombo(dl, x0 + w * (12.0f / 827.0f), cy, bh * 0.86f, ch.steps, progress, done);
-
-	// Challenge name at the right end of the band.
 	ImFont* font = ImGui::GetFont();
 	const float fs = bh * 0.55f;
 	const std::string title = demo ? fmt::format("DEMO  -  {}", ch.name) : done ? fmt::format("{}  -  CLEAR", ch.name) : ch.name;
 	const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, title.c_str());
-	const float tx = std::max(x + bh * 0.5f, x1 - ts.x - bh * 0.4f);
+	const float cx0 = x0 + w * (12.0f / 827.0f);
+	const float cmax = std::max(x1 - ts.x - bh * 0.9f, x0 + w * 0.5f);
+	const int rows = ComboRows(ch.steps, cx0, cmax, bh * 0.86f);
+	dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, top + bh * static_cast<float>(rows)), IM_COL32(0, 0, 0, 255));
+	DrawCombo(dl, cx0, cy, bh * 0.86f, ch.steps, progress, done, cmax, bh);
+	const float tx = std::max(cmax + bh * 0.5f, x1 - ts.x - bh * 0.4f);
 	dl->AddText(font, fs, ImVec2(tx, cy - ts.y * 0.5f), done ? IM_COL32(120, 230, 120, 255) : IM_COL32(200, 162, 74, 255),
 		title.c_str());
 }
