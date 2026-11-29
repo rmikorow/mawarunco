@@ -1,6 +1,7 @@
 # Move IDs per character for Mawarunco challenges: the number the game stores in its hit history for a
 # move, with numpad notation (L/M/H). The same number can be another move for another character.
-# Measured with the move log (F7 in practice mode). status: unsure = not confirmed yet.
+# Measured in practice mode: with the move log (F7) and an automatic survey that plays every move from the
+# same moment twice. status: unsure = not confirmed yet.
 version: 1
 characters:
   Saber:
@@ -45,6 +46,7 @@ characters:
     - {id: 150, input: j.L}
     - {id: 151, input: j.M}
     - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: throw}
     - {id: 157, input: 6H, note: "her only command normal"}
     - {id: 160, input: 236L}
     - {id: 161, input: 236M}
@@ -71,3 +73,399 @@ characters:
     - {id: 195, input: 236236M, status: unsure}
     - {id: 196, input: j.236236M, note: super}
     - {id: 197, input: 236236H, status: unsure}
+  Shirou:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M, note: "6M and 5M are the same move"}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 169, input: 214L}
+    - {id: 170, input: 214M}
+    - {id: 171, input: 214H}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 192, input: 236236L}
+    - {id: 193, input: 236236M}
+  Archer:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 158, input: 6M}
+    - {id: 159, input: 6H}
+    - {id: 171, input: 22H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 172, input: 214L}
+    - {id: 173, input: 214M}
+    - {id: 174, input: 214H}
+    - {id: 163, input: 623L}
+    - {id: 164, input: 623M}
+    - {id: 165, input: 623H}
+    - {id: 169, input: 22L}
+    - {id: 170, input: 22M}
+    - {id: 192, input: 236236L}
+    - {id: 202, input: 214214H}
+    - {id: 193, input: 236236M}
+  Lancer:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M, note: "6M and 5M are the same move"}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6H}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 163, input: 214L}
+    - {id: 164, input: 214M}
+    - {id: 165, input: 214H}
+    - {id: 169, input: j.236L}
+    - {id: 170, input: j.236M}
+    - {id: 171, input: j.236H}
+    - {id: 192, input: 236236L}
+    - {id: 195, input: j.236236L}
+    - {id: 202, input: j.236236M}
+    - {id: 198, input: 236236M}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 256, input: 236L, note: "2nd hit (236L again)"}
+    - {id: 259, input: 236H, note: "2nd hit (236H again)"}
+    - {id: 265, input: L, note: "after 214L"}
+    - {id: 266, input: M, note: "after 214L"}
+    - {id: 267, input: H, note: "after 214L"}
+  Caster:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H, note: "6H and 5H are the same move"}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6M}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: 214L}
+    - {id: 164, input: 214M}
+    - {id: 165, input: 214H}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 192, input: 236236L}
+    - {id: 197, input: 236236M}
+  Assassin:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 159, input: 6M}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: 421L}
+    - {id: 164, input: 421M}
+    - {id: 165, input: 421H}
+    - {id: 169, input: 214L}
+    - {id: 170, input: 214M}
+    - {id: 171, input: 214H}
+    - {id: 172, input: 646L}
+    - {id: 175, input: 646M}
+    - {id: 178, input: 646H}
+    - {id: 192, input: 236236L}
+  Rider:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H, note: "6H and 5H are the same move"}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6M}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: j.236L}
+    - {id: 164, input: j.236M}
+    - {id: 165, input: j.236H}
+    - {id: 166, input: 646L}
+    - {id: 167, input: 646M}
+    - {id: 168, input: 646H}
+    - {id: 169, input: 623L}
+    - {id: 170, input: 623M}
+    - {id: 171, input: 623H}
+    - {id: 172, input: 214L}
+    - {id: 173, input: 214M}
+    - {id: 174, input: 214H}
+    - {id: 175, input: 22L}
+    - {id: 177, input: 22H}
+    - {id: 192, input: 236236L}
+    - {id: 193, input: 236236M}
+    - {id: 256, input: L, note: "after 236L"}
+    - {id: 259, input: M, note: "after 236L"}
+    - {id: 262, input: H, note: "after 236L"}
+  Berserker:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 158, input: 6M}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: 214L}
+    - {id: 164, input: 214M}
+    - {id: 165, input: 214H}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 234, input: 63214789L}
+    - {id: 237, input: 63214789M}
+    - {id: 240, input: 63214789H}
+    - {id: 169, input: 22H}
+  Gilgamesh:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 158, input: 6M}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: j.236L}
+    - {id: 164, input: j.236M}
+    - {id: 165, input: j.236H}
+    - {id: 169, input: 214L}
+    - {id: 170, input: 214M}
+    - {id: 171, input: 214H}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 192, input: 236236L}
+    - {id: 195, input: 236236M}
+  Kirei:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M, note: "6M and 5M are the same move"}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: j.236L}
+    - {id: 164, input: j.236M}
+    - {id: 165, input: j.236H}
+    - {id: 166, input: 623L}
+    - {id: 167, input: 623M}
+    - {id: 168, input: 623H}
+    - {id: 169, input: 214L}
+    - {id: 170, input: 214M}
+    - {id: 171, input: 214H}
+    - {id: 188, input: 646H}
+    - {id: 178, input: 22H}
+    - {id: 192, input: 236236L}
+    - {id: 195, input: 236236M}
+  Kuzuki:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6M}
+    - {id: 158, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 171, input: 623L}
+    - {id: 172, input: 623M}
+    - {id: 173, input: 623H}
+    - {id: 163, input: 214L}
+    - {id: 164, input: 214M}
+    - {id: 165, input: 214H}
+    - {id: 192, input: 236236L}
+    - {id: 195, input: 236236M}
+  Bazett:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 158, input: 6M}
+    - {id: 159, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: 623L}
+    - {id: 164, input: 623M}
+    - {id: 165, input: 623H}
+    - {id: 172, input: 214L}
+    - {id: 173, input: 214M}
+    - {id: 174, input: 214H}
+    - {id: 169, input: 22L}
+    - {id: 170, input: 22M}
+    - {id: 171, input: 22H}
+    - {id: 202, input: 214214H}
+    - {id: 192, input: 236236L}
+  Luviagelita:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M, note: "6M and 5M are the same move"}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 172, input: 214L}
+    - {id: 173, input: 214M}
+    - {id: 174, input: 214H}
+    - {id: 163, input: 623L}
+    - {id: 164, input: 623M}
+    - {id: 165, input: 623H}
+    - {id: 192, input: 236236L}
+  Leysritt:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 158, input: 6M}
+    - {id: 159, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: 623L}
+    - {id: 164, input: 623M}
+    - {id: 165, input: 623H}
+    - {id: 166, input: 214L}
+    - {id: 167, input: 214M}
+    - {id: 168, input: 214H}
+    - {id: 169, input: 421L}
+    - {id: 170, input: 421M}
+    - {id: 171, input: 421H}
+    - {id: 192, input: 236236L}
+    - {id: 197, input: 236236M}
+  Sakura:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M, note: "6M and 5M are the same move"}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: 421L}
+    - {id: 164, input: 421M}
+    - {id: 165, input: 421H}
+    - {id: 166, input: 214L}
+    - {id: 167, input: 214M}
+    - {id: 168, input: 214H}
+    - {id: 192, input: 236236L}
+    - {id: 195, input: 236236M}
+  Saber Alter:
+    - {id: 144, input: 5L}
+    - {id: 145, input: 5M}
+    - {id: 146, input: 5H}
+    - {id: 147, input: 2L}
+    - {id: 148, input: 2M}
+    - {id: 149, input: 2H, note: "3H and 2H are the same move"}
+    - {id: 150, input: j.L}
+    - {id: 151, input: j.M}
+    - {id: 152, input: j.H, note: "j.2H and j.H are the same move"}
+    - {id: 224, input: 6LM, note: "throw"}
+    - {id: 157, input: 6M}
+    - {id: 158, input: 6H}
+    - {id: 160, input: 236L}
+    - {id: 161, input: 236M}
+    - {id: 162, input: 236H}
+    - {id: 163, input: 623L}
+    - {id: 164, input: 623M}
+    - {id: 165, input: 623H}
+    - {id: 169, input: 214L}
+    - {id: 170, input: 214M}
+    - {id: 171, input: 214H}
+    - {id: 192, input: 236236L}
+    - {id: 193, input: 236236M}
+    - {id: 197, input: 236236M, note: "2nd hit (236236M again)"}
