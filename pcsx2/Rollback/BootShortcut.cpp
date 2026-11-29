@@ -13,6 +13,7 @@
 #include "IconsFontAwesome.h"
 #include "Memory.h"
 #include "MTGS.h"
+#include "R5900.h"
 #include "VMManager.h"
 #include "VUmicro.h"
 #include "vtlb.h"
@@ -31,8 +32,10 @@
 #include "xxhash.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern u32 g_write_watch_lo;
@@ -55,6 +58,8 @@ namespace BootShortcut
 		Note,
 		PosMark,
 		PosReset,
+		StateMark,
+		StateReset,
 	};
 
 	struct Step
@@ -110,6 +115,9 @@ namespace BootShortcut
 	static bool s_running = false;
 	static size_t s_step = 0;
 	static u32 s_step_frame = 0; // frames spent in the current step
+	// statemark / statereset: the snapshot, and the step waiting for the CPU loop to exit (none: Wait).
+	static std::unique_ptr<Rollback::Snapshot> s_state;
+	static StepKind s_state_op = StepKind::Wait;
 	static u32 s_frame = 0;      // frames since the shortcut started
 	static Common::Timer s_timer;
 
@@ -214,6 +222,13 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 			// Research (Fate/unlimited codes): remember both fighters' positions / put them back there, so
 			// every move of a survey starts from the same spot and side.
 			step.kind = (token == "posmark") ? StepKind::PosMark : StepKind::PosReset;
+		}
+		else if (token == "statemark" || token == "statereset")
+		{
+			// Research: remember the whole emulator state (in memory, like a rollback snapshot) / go back to
+			// it. A move survey starts every move from exactly the same moment: same spot, same side (the
+			// game keeps its own side after a move that crossed over), same gauge.
+			step.kind = (token == "statemark") ? StepKind::StateMark : StepKind::StateReset;
 		}
 		else if (token.starts_with("note="))
 		{
@@ -448,6 +463,8 @@ void BootShortcut::Begin()
 
 void BootShortcut::Finish()
 {
+	s_state.reset();
+	s_state_op = StepKind::Wait;
 	// Offline: the local player's in-game button layout for player 1 (player 2 keeps the default). In
 	// netplay both peers write both layouts at the start of the session instead (Netplay handshake).
 	if (!Netplay::IsActive())
@@ -474,6 +491,8 @@ void BootShortcut::Abort()
 	ApplyFlags(false);
 	Rollback::EndInputInjection();
 	s_running = false;
+	s_state.reset();
+	s_state_op = StepKind::Wait;
 	Console.WriteLn(fmt::format("Boot shortcut: aborted at frame {}", s_frame));
 }
 
@@ -500,6 +519,31 @@ std::string BootShortcut::StateHash()
 	// EE RAM alone as well: it tells whether a difference is in the game's memory or elsewhere.
 	const XXH64_hash_t ee = XXH3_64bits(eeMem->Main, Ps2MemSize::MainRam);
 	return fmt::format("{:016x}{:016x} (EE RAM {:016x})", h.high64, h.low64, ee);
+}
+
+void BootShortcut::OnExecutionExited()
+{
+	const StepKind op = std::exchange(s_state_op, StepKind::Wait);
+	if (op == StepKind::Wait || !s_running)
+		return;
+	Error error;
+	if (op == StepKind::StateMark)
+	{
+		if (!s_state)
+			s_state = std::make_unique<Rollback::Snapshot>();
+		if (!Rollback::Save(*s_state, &error))
+			Console.Error(fmt::format("Boot shortcut: statemark failed: {}", error.GetDescription()));
+	}
+	else if (!s_state)
+	{
+		Console.Error("Boot shortcut: statereset without statemark");
+	}
+	else if (!Rollback::Load(*s_state, &error))
+	{
+		Console.Error(fmt::format("Boot shortcut: statereset failed: {}", error.GetDescription()));
+	}
+	s_step++;
+	s_step_frame = 0;
 }
 
 void BootShortcut::OnInputPolled()
@@ -618,6 +662,17 @@ void BootShortcut::OnInputPolled()
 			}
 			s_step++;
 			continue;
+		}
+		if (step.kind == StepKind::StateMark || step.kind == StepKind::StateReset)
+		{
+			// Snapshots only outside the CPU loop: leave it after this frame, OnExecutionExited does the rest
+			// (and moves on to the next step). This frame runs with no buttons pressed.
+			if (s_state_op == StepKind::Wait)
+			{
+				s_state_op = step.kind;
+				Cpu->ExitExecution();
+			}
+			break;
 		}
 		if (step.kind == StepKind::Note)
 		{

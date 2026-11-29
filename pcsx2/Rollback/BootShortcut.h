@@ -49,6 +49,9 @@ namespace BootShortcut
 	/// Input poll of a frame while running.
 	void OnInputPolled();
 
+	/// After the CPU loop exited: takes or restores the snapshot of a statemark / statereset step.
+	void OnExecutionExited();
+
 	/// Cancels a running or pending shortcut (state load, reset, shutdown).
 	void Abort();
 

@@ -2845,6 +2845,7 @@ void VMManager::Execute()
 	// Rollback netplay and self-test: snapshots and restores happen here, outside of the CPU loop.
 	Netplay::OnExecutionExited();
 	LatencyTest::OnExecutionExited();
+	BootShortcut::OnExecutionExited();
 	RunAhead::OnExecutionExited();
 	RollbackTest::OnExecutionExited();
 }
