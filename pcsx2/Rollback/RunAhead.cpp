@@ -57,6 +57,8 @@ namespace RunAhead
 	static constexpr u32 PAUSE_MAX = 4800;
 	static constexpr u32 PAUSE_REPEAT = 1800;
 	static bool s_budget_pause = true;
+	// [EmuCore/Rollback] BudgetMs: work per cycle that counts as over budget (lower it to test the pause).
+	static double s_budget_ms = 15.5;
 	static bool s_paused = false;
 	static u32 s_pause_wait = 0;
 	static uint s_pause_start = 0;  // g_FrameCount when the pause began
@@ -73,6 +75,7 @@ namespace RunAhead
 		if (s_frames > 0)
 			Console.WriteLn(fmt::format("Run-ahead: {} frame(s)", s_frames));
 		s_budget_pause = Host::GetBaseBoolSettingValue("EmuCore/Rollback", "BudgetPause", true);
+		s_budget_ms = std::clamp(Host::GetBaseFloatSettingValue("EmuCore/Rollback", "BudgetMs", 15.5f), 0.1f, 100.0f);
 	}
 
 	/// Over budget: pause for a while (see PAUSE_FIRST).
@@ -158,7 +161,7 @@ void RunAhead::EndCycle()
 	s_cycles++;
 	s_work_sum_ms += work_ms;
 	s_work_max_ms = std::max(s_work_max_ms, work_ms);
-	s_over_budget = (work_ms > 15.5) ? (s_over_budget + 1) : 0;
+	s_over_budget = (work_ms > s_budget_ms) ? (s_over_budget + 1) : 0;
 	if ((s_cycles % 600) == 0)
 	{
 		Console.WriteLn(fmt::format("RUNAHEAD STATS: {} frame(s), work per frame avg {:.2f} ms, max {:.2f} ms",
@@ -287,6 +290,16 @@ void RunAhead::OnExecutionExited()
 				return;
 			}
 			EndCycle();
+			if (!IsActive())
+			{
+				// The budget check in EndCycle just paused (or switched off) run-ahead. Do not start another
+				// real frame: while paused no input poll stops the CPU, so nothing would clear its flags
+				// again. The game then ran unthrottled without presenting a single frame - a frozen picture
+				// until the pause ended (seen on a Ryzen 7 5700X3D + RTX 3060 in training mode).
+				s_state = State::Start;
+				s_snapshot.Release();
+				return;
+			}
 			BeginRealFrame();
 			s_state = State::Real;
 			return;
