@@ -47,6 +47,7 @@ namespace RunAhead
 	static u32 s_cycles = 0;
 	static double s_work_sum_ms = 0.0;
 	static double s_work_max_ms = 0.0;
+	static double s_last_restore_ms = 0.0; // the restore runs after the budget check, so the last one counts
 
 	// Over budget: run-ahead pauses and comes back by itself. A pause within PAUSE_REPEAT frames of the
 	// last resume doubles the wait, up to PAUSE_MAX; only then the player gets a message. Short heavy
@@ -151,12 +152,10 @@ void RunAhead::ClearFlags()
 	Rollback::g_skip_throttle = false;
 }
 
-void RunAhead::EndCycle()
+/// Budget: the work must leave room in the frame, otherwise the game slows down. May pause run-ahead.
+static void CheckBudget(double work_ms)
 {
-	ClearFlags();
-
-	// Budget: the work must leave room in the frame, otherwise the game slows down.
-	const double work_ms = s_cycle_timer.GetTimeMilliseconds();
+	using namespace RunAhead;
 	s_cycles++;
 	s_work_sum_ms += work_ms;
 	s_work_max_ms = std::max(s_work_max_ms, work_ms);
@@ -175,12 +174,22 @@ void RunAhead::EndCycle()
 		else
 			Disable("this PC needs more than a frame for it");
 	}
+}
 
-	// Sleep until the frame is due, then read the host input as late as possible.
+/// Sleep until the frame is due, then read the host input as late as possible.
+static void ThrottleAndPoll()
+{
 	VMManager::Internal::Throttle();
 	Host::PumpMessagesOnCPUThread();
 	InputManager::PollSources();
 	LatencyTest::OnRunAheadInputPolled();
+}
+
+void RunAhead::EndCycle()
+{
+	ClearFlags();
+	CheckBudget(s_cycle_timer.GetTimeMilliseconds());
+	ThrottleAndPoll();
 }
 
 /// True if a memory card is inserted (cards are off in netplay and in boot shortcut sessions).
@@ -281,23 +290,31 @@ void RunAhead::OnExecutionExited()
 				BeginSpeculativeFrame(++s_spec_index);
 				return;
 			}
-			if (!Rollback::Load(s_snapshot, &error))
 			{
-				Disable("restore failed");
+				// Budget check before the restore (with the last restore's time, so the cycle counts in full).
 				ClearFlags();
-				s_state = State::Start;
-				return;
-			}
-			EndCycle();
-			if (!IsActive())
-			{
-				// The budget check in EndCycle just paused (or switched off) run-ahead. Do not start another
-				// real frame: while paused no input poll stops the CPU, so nothing would clear its flags
-				// again. The game then ran unthrottled without presenting a single frame - a frozen picture
-				// until the pause ended (seen on a Ryzen 7 5700X3D + RTX 3060 in training mode).
-				s_state = State::Start;
-				s_snapshot.Release();
-				return;
+				CheckBudget(s_cycle_timer.GetTimeMilliseconds() + s_last_restore_ms);
+				if (!IsActive())
+				{
+					// Run-ahead just paused (or switched off). Keep the speculative frame's state instead of
+					// restoring: a restore drops the GS's upscaled targets, and the frame after it would be
+					// presented without a picture - a black flash at every pause (seen on a Ryzen 7 5700X3D +
+					// RTX 3060). The speculative frame ran with the same input, so the game only sees this
+					// input one frame longer. No new real frame either: while paused no input poll stops the
+					// CPU, so nothing would clear its flags again (the frozen picture of v0.4.2).
+					ThrottleAndPoll();
+					s_state = State::Start;
+					return;
+				}
+				Common::Timer restore_timer;
+				if (!Rollback::Load(s_snapshot, &error))
+				{
+					Disable("restore failed");
+					s_state = State::Start;
+					return;
+				}
+				s_last_restore_ms = restore_timer.GetTimeMilliseconds();
+				ThrottleAndPoll();
 			}
 			BeginRealFrame();
 			s_state = State::Real;
