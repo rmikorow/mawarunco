@@ -71,9 +71,6 @@ namespace ImGuiManager
 	/// Returns the On-screen Display font for external drawing.
 	ImFont* GetOSDFont();
 
-	/// Rollback fork: Japanese font (Yu Gothic / MS Gothic from Windows) for the challenge combo bar, or null.
-	ImFont* GetChallengeFont();
-
 	// Returns the standard font size for external drawing.
 	float GetFontSizeStandard();
 

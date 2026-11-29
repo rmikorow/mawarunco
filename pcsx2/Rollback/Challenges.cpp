@@ -259,13 +259,19 @@ bool Challenges::ParseInput(std::string_view input, Notation* out)
 		n.jump = true;
 		s.erase(0, s.starts_with("J.") ? 2 : 1);
 	}
-	if (s.empty())
+	// Buttons at the end: one or more of L, M, H pressed together (6LM is a throw), kept in L M H order.
+	while (!s.empty() && (s.back() == 'L' || s.back() == 'M' || s.back() == 'H'))
+	{
+		if (n.buttons.find(s.back()) != std::string::npos)
+			return false;
+		n.buttons.insert(n.buttons.begin(), s.back());
+		s.pop_back();
+	}
+	if (n.buttons.empty())
 		return false;
-	const char button = s.back();
-	if (button != 'L' && button != 'M' && button != 'H')
-		return false;
-	n.button = button;
-	s.pop_back();
+	std::sort(n.buttons.begin(), n.buttons.end(), [](char a, char b) {
+		return std::string_view("LMH").find(a) < std::string_view("LMH").find(b);
+	});
 	for (const char c : s)
 	{
 		if (c < '1' || c > '9')
@@ -273,7 +279,7 @@ bool Challenges::ParseInput(std::string_view input, Notation* out)
 		if (c != '5')
 			n.directions += c;
 	}
-	if (n.directions.size() > 6)
+	if (n.directions.size() > 8)
 		return false;
 	*out = std::move(n);
 	return true;
@@ -371,7 +377,7 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 				else
 				{
 					const std::string key = fmt::format("{}{}{}", n.jump ? "j." : "",
-						n.directions.empty() ? std::string("5") : n.directions, n.button);
+						n.directions.empty() ? std::string("5") : n.directions, n.buttons);
 					for (const auto& k : s_known_ids)
 					{
 						if (key == k.input)
@@ -1865,7 +1871,7 @@ namespace Challenges
 		if (n.jump)
 			w += cell * 0.7f + gap;
 		w += static_cast<float>(n.directions.size()) * (cell * 0.82f + gap);
-		return w + cell + gap;
+		return w + static_cast<float>(n.buttons.size()) * (cell + gap);
 	}
 
 	/// Rows the combo needs between x and max_x (it wraps before a step that does not fit).
@@ -1896,7 +1902,6 @@ namespace Challenges
 	static float DrawCombo(ImDrawList* dl, float x, float cy, float cell, const std::vector<Step>& steps, u32 progress, bool all_dim,
 		float max_x = FLT_MAX, float row_h = 0.0f)
 	{
-		ImFont* kanji = ImGuiManager::GetChallengeFont();
 		static constexpr ImU32 tile = IM_COL32(110, 110, 118, 255);
 		static constexpr ImU32 arrow = IM_COL32(190, 150, 255, 255);
 		const float gap = cell * 0.12f;
@@ -1951,19 +1956,21 @@ namespace Challenges
 				DrawArrow(dl, ImVec2(x + cell * 0.41f, cy), cell * 0.66f, d, Dim(arrow, dim));
 				x += cell * 0.82f + gap;
 			}
-			// Button: coloured disc with the game's kanji (weak / medium / strong).
-			const ImU32 disc = (n.button == 'L') ? IM_COL32(230, 190, 40, 255) :
-			                   (n.button == 'M') ? IM_COL32(40, 170, 70, 255) : IM_COL32(50, 110, 230, 255);
-			const ImVec2 c(x + cell * 0.5f, cy);
-			dl->AddCircleFilled(c, cell * 0.5f, Dim(disc, dim));
-			dl->AddCircle(c, cell * 0.5f, Dim(IM_COL32(255, 255, 255, 200), dim), 0, cell * 0.06f);
-			const char* label = (n.button == 'L') ? (kanji ? "\xE5\xBC\xB1" : "L") :
-			                    (n.button == 'M') ? (kanji ? "\xE4\xB8\xAD" : "M") : (kanji ? "\xE5\xBC\xB7" : "H");
-			ImFont* font = kanji ? kanji : ImGui::GetFont();
-			const float fs = cell * 0.72f;
-			const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, label);
-			dl->AddText(font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), Dim(IM_COL32(255, 255, 255, 255), dim), label);
-			x += cell + gap;
+			// Buttons: a coloured disc with L / M / H (weak / medium / strong) each; two discs for a throw (6LM).
+			for (const char b : n.buttons)
+			{
+				const ImU32 disc = (b == 'L') ? IM_COL32(230, 190, 40, 255) :
+				                   (b == 'M') ? IM_COL32(40, 170, 70, 255) : IM_COL32(50, 110, 230, 255);
+				const ImVec2 c(x + cell * 0.5f, cy);
+				dl->AddCircleFilled(c, cell * 0.5f, Dim(disc, dim));
+				dl->AddCircle(c, cell * 0.5f, Dim(IM_COL32(255, 255, 255, 200), dim), 0, cell * 0.06f);
+				const char label[2] = {b, 0};
+				ImFont* font = ImGui::GetFont();
+				const float fs = cell * 0.68f;
+				const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, label);
+				dl->AddText(font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), Dim(IM_COL32(255, 255, 255, 255), dim), label);
+				x += cell + gap;
+			}
 		}
 		return x;
 	}

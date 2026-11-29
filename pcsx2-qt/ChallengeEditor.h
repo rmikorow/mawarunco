@@ -33,7 +33,7 @@ public:
 	/// Starts a new, empty challenge for the character.
 	void newChallenge(const std::string& character);
 
-	/// Notation for display: numpad digits as arrows, the button as the game's kanji (弱 中 強).
+	/// Notation for display: numpad digits as arrows, then the button (L / M / H).
 	static QString InputText(const std::string& input);
 
 Q_SIGNALS:

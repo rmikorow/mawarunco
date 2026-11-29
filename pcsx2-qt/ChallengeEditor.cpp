@@ -57,7 +57,7 @@ QString ChallengeEditor::InputText(const std::string& input)
 		s += QStringLiteral("j.");
 	for (const char d : n.directions)
 		s += QString::fromUtf8(arrows[d - '0']);
-	s += (n.button == 'L') ? QStringLiteral("弱") : (n.button == 'M') ? QStringLiteral("中") : QStringLiteral("強");
+	s += QString::fromStdString(n.buttons); // L / M / H, e.g. "LM" for a throw
 	return s;
 }
 

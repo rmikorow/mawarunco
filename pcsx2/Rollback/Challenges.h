@@ -110,8 +110,8 @@ namespace Challenges
 	struct Notation
 	{
 		bool jump = false;
-		std::string directions; // numpad digits without 5, e.g. "236"
-		char button = 0;        // 'L', 'M' or 'H'
+		std::string directions; // numpad digits without 5, e.g. "236" (up to 8: Berserker's 360 is 63214789)
+		std::string buttons;    // 'L', 'M' and/or 'H' pressed together, in that order, e.g. "M" or "LM" (throw)
 		/// Extra notation instead of a move: "JC" jump cancel, "DJC" double jump cancel, "SJ" super jump, "FF" fast
 		/// fall (holding down in the air). Shown on the bar between the hits; the game cannot check it (no hit, no
 		/// move ID). Written jc, djc, sj, ff.
