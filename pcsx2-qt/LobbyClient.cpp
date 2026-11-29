@@ -261,11 +261,15 @@ void LobbyClient::createRoom(const std::string& name, const std::string& country
 	});
 }
 
-void LobbyClient::heartbeat(const QString& id, const QString& token, int spectators, std::function<void(Result<Heartbeat>)> done)
+void LobbyClient::heartbeat(const QString& id, const QString& token, int spectators, int public_port,
+	std::function<void(Result<Heartbeat>)> done)
 {
 	std::string form = fmt::format("action=heartbeat&id={}&token={}", id.toStdString(), token.toStdString());
 	if (spectators >= 0 && spectators <= 4)
 		form += fmt::format("&spectators={}", spectators);
+	// The host's public UDP port as STUN servers see it (routers with carrier-grade NAT change the port).
+	if (public_port >= 1 && public_port <= 65535)
+		form += fmt::format("&port={}", public_port);
 	post(form,
 		[done](int status, const QByteArray& body, const QString& transport_error) {
 			Result<Heartbeat> result;

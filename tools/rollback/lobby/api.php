@@ -5,7 +5,7 @@
 //   GET  ?action=list&ver=<build>                          open rooms and running matches of this build
 //                                                          (never IP addresses), players online
 //   POST action=create  ver, name, delay, rollback, port, [code], [country]   -> id, token
-//   POST action=heartbeat  id, token, [spectators]         keeps the room listed -> status, guest, and once a
+//   POST action=heartbeat  id, token, [spectators], [port] keeps the room listed -> status, guest, and once a
 //                                                          player joined: guest_address, guest_port; watchers
 //                                                          (spectators of the last minute: address, port)
 //   POST action=join    id, ver, name, [code], [port]      -> host address, port, delay, rollback
@@ -22,8 +22,9 @@
 // host's token. Rooms disappear 30 s after the host's last
 // heartbeat, together with the IP address.
 //
-// No port forwarding: the joiner sends its local UDP port with join; its IP address (encrypted like the
-// host's) and that port go to the room's host only, with the heartbeat (the host's token proves it). The
+// No port forwarding: the joiner sends its public UDP port with join (as STUN servers see it: routers with
+// carrier-grade NAT change the local port; the host's heartbeat sends the host's own the same way); its IP
+// address (encrypted like the host's) and that port go to the room's host only, with the heartbeat (the host's token proves it). The
 // host's game then sends packets towards the joiner while the joiner sends towards the host, which opens
 // both routers (UDP hole punching). The host would learn the joiner's address with the first packet
 // anyway; the lobby keeps it only while the room exists. Spectators the same way (their address and port
@@ -369,8 +370,11 @@ switch ($action) {
     case 'heartbeat':
         $room = owned_room($pdo);
         $spectators = optional_param('spectators', '/^[0-' . MAX_SPECTATORS . ']$/');
-        $pdo->prepare('UPDATE mwr_rooms SET last_seen = ?, spectators = ? WHERE id = ?')
-            ->execute([$now, $spectators === null ? (int) $room['spectators'] : (int) $spectators, $room['id']]);
+        // The host's public UDP port as STUN servers see it (carrier-grade NAT changes the local port).
+        $public_port = optional_int_param('port', 1, 65535);
+        $pdo->prepare('UPDATE mwr_rooms SET last_seen = ?, spectators = ?, host_port = ? WHERE id = ?')
+            ->execute([$now, $spectators === null ? (int) $room['spectators'] : (int) $spectators,
+                $public_port ?? (int) $room['host_port'], $room['id']]);
         $reply = ['ok' => true, 'status' => $room['status'], 'guest' => $room['guest_name']];
         if ($room['status'] === 'playing' && $room['guest_ip'] !== null && $room['guest_port'] !== null) {
             $guest = decrypt_ip($config, $room['guest_ip']);

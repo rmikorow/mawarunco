@@ -320,6 +320,12 @@ impl GgrsSpec {
                 Err(_) => return,
             };
             let p = &buf[..n];
+            // The host's router may use another public port than the lobby knew (carrier-grade NAT): its
+            // punch packets come from the host's IP address but another port. Talk to that port.
+            if src != self.host && src.ip() == self.host.ip() && n == 5 && p.starts_with(SPEC_MAGIC) && p[4] == K_PUNCH {
+                self.host = src;
+                self.last_req = None;
+            }
             if src != self.host || n < 5 || !p.starts_with(SPEC_MAGIC) {
                 continue;
             }

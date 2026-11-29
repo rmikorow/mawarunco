@@ -14,6 +14,7 @@
 #include <QtWidgets/QWidget>
 
 #include <array>
+#include <functional>
 #include <unordered_map>
 #include <string>
 
@@ -83,6 +84,9 @@ private Q_SLOTS:
 private:
 	/// Finds BIOS and disc image and updates the status lines. Returns true if both are there.
 	bool refreshStatus();
+	/// Asks STUN servers (worker thread) for the public port of the free local UDP port, then calls `then`
+	/// on the UI thread with it (the local port if there is no answer).
+	void probePublicPort(int local_port, std::function<void(int)> then);
 	/// Saves the chosen delay and address, sets the BIOS and both controller ports, boots the game.
 	/// Returns false if the boot could not be started.
 	bool boot(const std::string& netplay_spec, const char* shortcut);

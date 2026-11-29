@@ -22,6 +22,7 @@ use ggrs::{
 use serde::{Deserialize, Serialize};
 
 mod spectate;
+mod stun;
 pub use spectate::*;
 
 /// Size of one player's input for one frame (Pad::FrameInput in the fork).
@@ -421,6 +422,8 @@ pub struct GgrsNet {
     last_hello: Option<std::time::Instant>,
     punch: Option<SocketAddr>,
     last_punch: Option<std::time::Instant>,
+    /// Asks STUN servers for this socket's public address while the handshake runs (see stun.rs).
+    stun: stun::StunClient,
 }
 
 fn hs_packet(kind: u8, payload: &[u8]) -> Vec<u8> {
@@ -462,6 +465,7 @@ pub extern "C" fn ggrs_net_open(local_port: u16, remote_addr: *const c_char) -> 
             last_hello: None,
             punch: None,
             last_punch: None,
+            stun: stun::StunClient::start(stun::SERVERS),
         })),
         Err(e) => {
             set_error(format!("cannot bind UDP port {local_port}: {e}"));
@@ -507,6 +511,9 @@ pub extern "C" fn ggrs_net_poll(
                 }
             };
             let packet = &buf[..n];
+            if net.stun.handle(src, packet) {
+                continue;
+            }
             // A spectator before the match runs: tell it to wait (a tiny answer, see spectate.rs).
             if packet.starts_with(SPEC_MAGIC) {
                 if net.is_host {
@@ -525,14 +532,24 @@ pub extern "C" fn ggrs_net_poll(
                     net.done = true;
                     break;
                 }
-            } else if is_hs && packet[4] == HS_WELCOME && Some(src) == net.peer {
-                net.remote_payload = Some(packet[5..].to_vec());
-                net.done = true;
-                // Several times: losing READY only delays the host until GGRS packets arrive.
-                for _ in 0..3 {
-                    let _ = socket.send_to(&hs_packet(HS_READY, &[]), src);
+            } else if is_hs {
+                // The host's router may use another public port than the lobby knew (carrier-grade NAT): its
+                // PUNCH or WELCOME comes from the host's IP address but another port. Talk to that port.
+                if let Some(p) = net.peer {
+                    if src != p && src.ip() == p.ip() && (packet[4] == HS_PUNCH || packet[4] == HS_WELCOME) {
+                        net.peer = Some(src);
+                        net.last_hello = None;
+                    }
                 }
-                break;
+                if packet[4] == HS_WELCOME && Some(src) == net.peer {
+                    net.remote_payload = Some(packet[5..].to_vec());
+                    net.done = true;
+                    // Several times: losing READY only delays the host until GGRS packets arrive.
+                    for _ in 0..3 {
+                        let _ = socket.send_to(&hs_packet(HS_READY, &[]), src);
+                    }
+                    break;
+                }
             }
         }
     }
@@ -560,6 +577,7 @@ pub extern "C" fn ggrs_net_poll(
     }
 
     if !net.done {
+        net.stun.poll(socket);
         return 0;
     }
     let payload = net.remote_payload.as_deref().unwrap_or(&[]);
@@ -606,6 +624,54 @@ pub extern "C" fn ggrs_net_punch(net: *mut GgrsNet, addr: *const c_char) -> i32 
             GGRS_ERR_OTHER
         }
     }
+}
+
+fn write_c_string(text: &str, buf: *mut c_char, buf_len: usize) -> usize {
+    if !buf.is_null() && buf_len > 0 {
+        let n = text.len().min(buf_len - 1);
+        // SAFETY: the caller provides a buffer of buf_len bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), buf as *mut u8, n);
+            *buf.add(n) = 0;
+        }
+    }
+    text.len()
+}
+
+/// Public address of the handshake's socket as STUN servers see it, "ip:port" (NUL terminated, truncated).
+/// Returns the full length, 0 while unknown. `symmetric` (may be null) gets 1 if two servers saw different
+/// ports (the router picks a port per destination), 0 if not, -1 while unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn ggrs_net_public_address(net: *mut GgrsNet, buf: *mut c_char, buf_len: usize, symmetric: *mut i32) -> usize {
+    // SAFETY: pointer from ggrs_net_open, not freed yet.
+    let Some(net) = (unsafe { net.as_mut() }) else { return 0 };
+    let m = net.stun.mapping();
+    if !symmetric.is_null() {
+        // SAFETY: the caller passes a valid i32 or null.
+        unsafe { *symmetric = m.symmetric.map_or(-1, i32::from) };
+    }
+    m.public.map_or(0, |a| write_c_string(&a.to_string(), buf, buf_len))
+}
+
+/// Asks the STUN servers which public address the local UDP port `local_port` gets (blocking: DNS and up
+/// to `timeout_ms`; call it from a worker thread). The port must be free; it is released again, and the
+/// router keeps the mapping for a while, so the game that binds the port right after gets the same one.
+/// Writes "ip:port" to `buf`. Returns 1 (found), 2 (found, but the router picks a port per destination),
+/// 0 (no answer), or a negative value if the port cannot be bound.
+#[unsafe(no_mangle)]
+pub extern "C" fn ggrs_stun_probe(local_port: u16, timeout_ms: u32, buf: *mut c_char, buf_len: usize) -> i32 {
+    let socket = match UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), local_port)) {
+        Ok(s) => s,
+        Err(e) => {
+            set_error(format!("cannot bind UDP port {local_port}: {e}"));
+            return GGRS_ERR_OTHER;
+        }
+    };
+    let servers = stun::resolve_servers(stun::SERVERS);
+    let m = stun::probe(&socket, &servers, std::time::Duration::from_millis(timeout_ms as u64));
+    let Some(public) = m.public else { return 0 };
+    write_c_string(&public.to_string(), buf, buf_len);
+    if m.symmetric == Some(true) { 2 } else { 1 }
 }
 
 /// Remote address learned by the handshake as "ip:port" (NUL terminated, truncated). Returns the full
@@ -1086,6 +1152,43 @@ mod punch_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(host_done > 0 && joiner_done > 0, "handshake did not finish");
+        ggrs_net_free(host);
+        ggrs_net_free(joiner);
+    }
+
+    #[test]
+    fn joiner_finds_the_host_on_another_port_through_its_punches() {
+        // Carrier-grade NAT: the lobby told the joiner the host's local port, but the host's packets come
+        // from another public port (here: the real host port, while the joiner was given a wrong one).
+        let joiner_port = ggrs_pick_udp_port(0);
+        let host_port = ggrs_pick_udp_port(0);
+        let wrong_port = ggrs_pick_udp_port(0);
+        assert!(joiner_port != 0 && host_port != 0 && wrong_port != 0);
+        let any = CString::new("any").unwrap();
+        let host = ggrs_net_open(host_port, any.as_ptr());
+        let target = CString::new(format!("127.0.0.1:{joiner_port}")).unwrap();
+        assert_eq!(ggrs_net_punch(host, target.as_ptr()), 0);
+        let wrong = CString::new(format!("127.0.0.1:{wrong_port}")).unwrap();
+        let joiner = ggrs_net_open(joiner_port, wrong.as_ptr());
+        let mut out = [0u8; 64];
+        let (mut host_done, mut joiner_done) = (0, 0);
+        let start = Instant::now();
+        while (host_done == 0 || joiner_done == 0) && start.elapsed() < Duration::from_secs(3) {
+            if host_done == 0 {
+                host_done = ggrs_net_poll(host, b"H".as_ptr(), 1, out.as_mut_ptr(), out.len());
+            }
+            if joiner_done == 0 {
+                joiner_done = ggrs_net_poll(joiner, b"J".as_ptr(), 1, out.as_mut_ptr(), out.len());
+            }
+            assert!(host_done >= 0 && joiner_done >= 0);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(host_done > 0 && joiner_done > 0, "handshake did not finish");
+        let mut buf = [0 as c_char; 64];
+        let n = ggrs_net_peer_address(joiner, buf.as_mut_ptr(), buf.len());
+        let peer = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned();
+        assert!(n > 0);
+        assert_eq!(peer, format!("127.0.0.1:{host_port}"));
         ggrs_net_free(host);
         ggrs_net_free(joiner);
     }

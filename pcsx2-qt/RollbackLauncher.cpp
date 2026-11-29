@@ -29,6 +29,7 @@
 
 #include "fmt/format.h"
 
+#include <QtCore/QPointer>
 #include <QtCore/QPropertyAnimation>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -70,6 +71,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 static constexpr const char* SECTION = "Launcher";
@@ -1658,7 +1660,7 @@ void RollbackLauncher::sendHeartbeat()
 	// Waiting: often, so the host learns quickly where a joiner comes from (hole punching). Playing: rarely.
 	// Spectators may come any time; 5 s in a match keeps their wait short (they wait up to 30 s).
 	m_room_heartbeat->setInterval(Netplay::IsConnected() ? 5000 : 3000);
-	m_lobby->heartbeat(m_room_id, m_room_token, spectators, [this, id = m_room_id](LobbyClient::Result<LobbyClient::Heartbeat> result) {
+	m_lobby->heartbeat(m_room_id, m_room_token, spectators, Netplay::GetPublicPort(), [this, id = m_room_id](LobbyClient::Result<LobbyClient::Heartbeat> result) {
 		if (id != m_room_id)
 			return; // answer for a room that is already closed
 		if (!result.value)
@@ -1747,7 +1749,8 @@ void RollbackLauncher::onJoinRoomClicked()
 	m_join_room_button->setEnabled(false);
 	m_rooms_status->setText(tr("Joining ..."));
 	const int local_port = Netplay::PickJoinPort(Host::GetBaseIntSettingValue(SECTION, "Port", DEFAULT_PORT));
-	m_lobby->joinRoom(id, name, code, local_port, [this, local_port](LobbyClient::Result<LobbyClient::JoinInfo> result) {
+	probePublicPort(local_port, [this, id, name, code, local_port](int public_port) {
+	m_lobby->joinRoom(id, name, code, public_port, [this, local_port](LobbyClient::Result<LobbyClient::JoinInfo> result) {
 		if (!result.value)
 		{
 			m_create_room_button->setEnabled(true);
@@ -1767,6 +1770,7 @@ void RollbackLauncher::onJoinRoomClicked()
 			m_create_room_button->setEnabled(true);
 			m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
 		}
+	});
 	});
 }
 
@@ -1808,7 +1812,8 @@ void RollbackLauncher::onWatchMatchClicked()
 	m_watch_button->setEnabled(false);
 	m_rooms_status->setText(tr("Connecting as a spectator ..."));
 	const int local_port = Netplay::PickJoinPort(Host::GetBaseIntSettingValue(SECTION, "Port", DEFAULT_PORT));
-	m_lobby->watchRoom(id, code, local_port, [this, local_port](LobbyClient::Result<LobbyClient::WatchInfo> result) {
+	probePublicPort(local_port, [this, id, code, local_port](int public_port) {
+	m_lobby->watchRoom(id, code, public_port, [this, local_port](LobbyClient::Result<LobbyClient::WatchInfo> result) {
 		if (!result.value)
 		{
 			m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty());
@@ -1823,6 +1828,34 @@ void RollbackLauncher::onWatchMatchClicked()
 		if (!boot(fmt::format("spectate={}:{}{},boot", info.address, info.port, port_option), nullptr))
 			m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty());
 	});
+	});
+}
+
+void RollbackLauncher::probePublicPort(int local_port, std::function<void(int)> then)
+{
+	// The lobby passes this port to the host, which punches towards it: it must be the public one. Routers
+	// with carrier-grade NAT (common with cable and fibre) change the port, so ask STUN servers on a worker
+	// thread (DNS and the answers take a moment). Without an answer the local port is the best guess.
+	QPointer<RollbackLauncher> self(this);
+	std::thread([self, local_port, then = std::move(then)]() mutable {
+		bool symmetric = false;
+		const int public_port = (local_port > 0) ? Netplay::ProbePublicPort(local_port, &symmetric) : 0;
+		QMetaObject::invokeMethod(qApp, [self, local_port, public_port, symmetric, then = std::move(then)]() {
+			if (!self)
+				return;
+			if (public_port > 0)
+			{
+				Console.WriteLn(fmt::format("Lobby: STUN: local UDP port {} is public port {}{}", local_port, public_port,
+					symmetric ? " (the router picks a new port per destination: symmetric NAT)" :
+					(public_port == local_port) ? " (the router keeps the port)" : " (the router changes the port)"));
+			}
+			else
+			{
+				Console.Warning(fmt::format("Lobby: STUN: no answer for local UDP port {}, using it as is", local_port));
+			}
+			then((public_port > 0) ? public_port : local_port);
+		}, Qt::QueuedConnection);
+	}).detach();
 }
 
 void RollbackLauncher::onWatchDirectClicked()

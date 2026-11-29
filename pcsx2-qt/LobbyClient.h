@@ -112,7 +112,7 @@ public:
 	void createRoom(const std::string& name, const std::string& country, int delay, int rollback, int port,
 		const std::string& code, std::function<void(Result<CreatedRoom>)> done);
 	/// spectators: the host's current number of spectators, or -1 to leave it unchanged.
-	void heartbeat(const QString& id, const QString& token, int spectators, std::function<void(Result<Heartbeat>)> done);
+	void heartbeat(const QString& id, const QString& token, int spectators, int public_port, std::function<void(Result<Heartbeat>)> done);
 	/// Spectating: the host address of a running match.
 	/// local_port: the UDP port the spectator's game will use (for the host's hole punching), 0 if unknown.
 	void watchRoom(const QString& id, const std::string& code, int local_port, std::function<void(Result<WatchInfo>)> done);
