@@ -85,6 +85,12 @@ size_t ggrs_net_peer_address(GgrsNet* net, char* buf, size_t buf_len);
 /* Host only: where the joiner will come from ("ip:port", from the lobby). The host sends small packets there
  * while it waits, so the joiner gets through the host's router without a port forwarding. 0 or < 0 on error. */
 int32_t ggrs_net_punch(GgrsNet* net, const char* addr);
+/* Public address of the handshake's socket as STUN servers see it ("ip:port"); returns its length, 0 while
+ * unknown. symmetric (may be NULL): 1 if the router picks a port per destination, 0 if not, -1 unknown. */
+size_t ggrs_net_public_address(GgrsNet* net, char* buf, size_t buf_len, int32_t* symmetric);
+/* Blocking STUN query for a free local UDP port (call from a worker thread). Writes "ip:port". Returns 1
+ * (found), 2 (found, router picks a port per destination), 0 (no answer), < 0 (port not free). */
+int32_t ggrs_stun_probe(uint16_t local_port, uint32_t timeout_ms, char* buf, size_t buf_len);
 /* A free UDP port: `preferred` if it can be bound (0: none preferred), else one the system picks; 0 if none. */
 uint16_t ggrs_pick_udp_port(uint16_t preferred);
 GgrsSession* ggrs_p2p_start_net(GgrsNet* net, const GgrsP2PConfig* cfg);

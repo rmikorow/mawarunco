@@ -83,6 +83,13 @@ This repository is public so that anyone can check what the program does.
     no content) to the address the lobby gave it for the joiner, and for
     30 seconds to each announced spectator. They only open the host's
     router for answers from that address.
+  - STUN: many routers (carrier-grade NAT, common with cable and fibre)
+    give the UDP port another public port number. To learn it, the game
+    sends a standard STUN request (20 bytes, no content) to
+    `stun.cloudflare.com` and `stun.l.google.com`, which answer with the
+    address they see: when joining or watching through the room list, and
+    every 15 seconds on the host while its room waits. Only the port number
+    goes to the lobby. Code: [`stun.rs`](3rdparty/ggrs-capi/src/stun.rs).
   - Over it go a short handshake (program version, input delay, rollback
     depth) and then GGRS messages, which carry controller input (18 bytes
     per player and frame) and checksums.
@@ -109,8 +116,8 @@ This repository is public so that anyone can check what the program does.
     click *WATCH MATCH* (with the right code, if set).
     The address is stored encrypted and deleted with the room, at the
     latest 30 seconds after the host leaves.
-  - For hole punching, the joiner's and spectators' IP addresses and ports
-    go to the room's host only (it would see them with the first packet
+  - For hole punching, the joiner's and spectators' IP addresses and public
+    ports go to the room's host only (it would see them with the first packet
     anyway). Stored encrypted as well: the joiner's with the room,
     spectators' for one minute.
   - Everything the lobby sends is checked against a fixed format; the

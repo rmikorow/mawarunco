@@ -432,7 +432,32 @@ namespace Netplay
 	static std::mutex s_punch_mutex;
 	static std::string s_punch_target; // from the launcher (lobby heartbeat), guarded by s_punch_mutex
 	static std::vector<std::string> s_spec_punches; // announced spectators, taken by PublishConfirmed
+	static int s_public_port = 0;                    // STUN answer for the netplay socket, guarded likewise
+
+	/// Port of "ip:port", 0 if there is none.
+	static int PortOf(std::string_view address)
+	{
+		const size_t colon = address.rfind(':');
+		return (colon == std::string_view::npos) ? 0 : StringUtil::FromChars<int>(address.substr(colon + 1)).value_or(0);
+	}
 } // namespace Netplay
+
+int Netplay::ProbePublicPort(int local_port, bool* symmetric)
+{
+	if (local_port < 1 || local_port > 65535)
+		return -1;
+	char buf[64] = {};
+	const s32 r = ggrs_stun_probe(static_cast<u16>(local_port), 1500, buf, sizeof(buf));
+	if (symmetric)
+		*symmetric = (r == 2);
+	return (r < 0) ? -1 : (r == 0) ? 0 : PortOf(buf);
+}
+
+int Netplay::GetPublicPort()
+{
+	std::unique_lock lock(s_punch_mutex);
+	return s_public_port;
+}
 
 int Netplay::PickJoinPort(int preferred)
 {
@@ -513,6 +538,10 @@ bool Netplay::Start(const Options& opts, Error* error)
 	else
 	{
 		// GGRS starts after the room handshake (PollRoomHandshake).
+		{
+			std::unique_lock lock(s_punch_mutex);
+			s_public_port = 0;
+		}
 		s_net = ggrs_net_open(opts.local_port, opts.remote.c_str());
 	}
 
@@ -726,6 +755,33 @@ void Netplay::PollRoomHandshake()
 	const std::string local = RoomPayload();
 	std::array<u8, 512> remote;
 	const s32 n = ggrs_net_poll(s_net, reinterpret_cast<const u8*>(local.data()), local.size(), remote.data(), remote.size());
+
+	// The public port the STUN servers see (the host's heartbeat tells the lobby). Ports only in the log.
+	{
+		char address[64] = {};
+		s32 symmetric = -1;
+		const int port = (ggrs_net_public_address(s_net, address, sizeof(address), &symmetric) > 0) ? PortOf(address) : 0;
+		static int s_logged_port = 0;
+		static s32 s_logged_symmetric = -1;
+		// Once both servers answered (or the port changes later).
+		if (port != 0 && symmetric >= 0 && (port != s_logged_port || symmetric != s_logged_symmetric))
+		{
+			s_logged_port = port;
+			s_logged_symmetric = symmetric;
+			const std::string local_text =
+				(s_options.local_port != 0) ? fmt::format("local UDP port {}", s_options.local_port) : std::string("the local UDP port");
+			Console.WriteLn(fmt::format("Netplay: STUN: {} is public port {}{}", local_text, port,
+				(symmetric == 1)                 ? " (the router picks a new port per destination: symmetric NAT)" :
+				(s_options.local_port == 0)      ? "" :
+				(port == static_cast<int>(s_options.local_port)) ? " (the router keeps the port)" :
+																	" (the router changes the port)"));
+		}
+		if (port != 0)
+		{
+			std::unique_lock lock(s_punch_mutex);
+			s_public_port = port;
+		}
+	}
 	if (n < 0)
 	{
 		Fail(fmt::format("connection failed: {}", LastGgrsError()));

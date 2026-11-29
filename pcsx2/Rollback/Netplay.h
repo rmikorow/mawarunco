@@ -38,9 +38,17 @@ namespace Netplay
 	/// game sends small packets there so the joiner gets through the host's router (no port forwarding).
 	/// Any thread; an empty address clears it.
 	void SetPunchTarget(std::string address);
-	/// UDP port for joining through the lobby: `preferred` (the netplay port) if it is free, as routers usually
-	/// keep the local port and the host's hole punching aims at it; else any free port; 0 if none.
+	/// UDP port for joining through the lobby: `preferred` (the netplay port) if it is free, else any free
+	/// port; 0 if none.
 	int PickJoinPort(int preferred);
+	/// Asks STUN servers which public port the free local UDP port gets (routers with carrier-grade NAT
+	/// change it), for the lobby. Blocking (DNS, up to about a second): call it from a worker thread.
+	/// Returns the public port, 0 without an answer, < 0 if the port is not free. `symmetric` (may be null)
+	/// is set if the router picks a new port per destination (then the punching cannot reach this side).
+	int ProbePublicPort(int local_port, bool* symmetric);
+	/// The public port of the game's netplay socket as STUN servers see it (0 while unknown), for the host's
+	/// lobby heartbeat. Any thread.
+	int GetPublicPort();
 	/// Host in a running match: a spectator the lobby announced ("ip:port"); the game opens the way through
 	/// the host's router for it (30 s). Any thread.
 	void AddSpectatorPunch(std::string address);
