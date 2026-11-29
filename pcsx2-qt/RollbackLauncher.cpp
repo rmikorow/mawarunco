@@ -6,6 +6,7 @@
 #include "MainWindow.h"
 #include "QtHost.h"
 
+#include "pcsx2/BuildVersion.h"
 #include "pcsx2/Config.h"
 #include "pcsx2/Host.h"
 #include "pcsx2/Rollback/BootShortcut.h"
@@ -133,6 +134,7 @@ static const char* LAUNCHER_STYLE = R"(
 #RollbackLauncher QLabel { color: #e9e2d6; background: transparent; }
 QLabel#Title { color: #f3e7c4; font-size: 26px; font-weight: 800; letter-spacing: 3px; }
 QLabel#Subtitle { color: #c8a24a; font-size: 12px; font-weight: 600; letter-spacing: 6px; }
+QLabel#Version { color: #8a8178; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
 QLabel#PageTitle { color: #f3e7c4; font-size: 18px; font-weight: 700; letter-spacing: 2px; }
 QLabel#Hint { color: #a99f93; font-size: 12px; }
 QLabel#Status { color: #cfc6b8; font-size: 12px; }
@@ -239,7 +241,18 @@ RollbackLauncher::RollbackLauncher()
 	QLabel* subtitle = new QLabel(tr("MAWARUNCO  -  ROLLBACK NETPLAY"), this);
 	subtitle->setObjectName(QStringLiteral("Subtitle"));
 	root->addWidget(title);
-	root->addWidget(subtitle);
+	// The program version at the right end of the subtitle row (players compare it: rooms of other versions
+	// are not listed). A release shows its tag, e.g. "v0.4.2"; a test build "v0.4.2-3-g<commit>".
+	QLabel* version = new QLabel(QString::fromUtf8(BuildVersion::GitRev), this);
+	version->setObjectName(QStringLiteral("Version"));
+	version->setToolTip(tr("Mawarunco %1 (%2)").arg(QString::fromUtf8(BuildVersion::GitRev),
+		QString::fromUtf8(BuildVersion::GitHash).left(9)));
+	version->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	QHBoxLayout* subtitle_row = new QHBoxLayout();
+	subtitle_row->addWidget(subtitle);
+	subtitle_row->addStretch(1);
+	subtitle_row->addWidget(version, 0, Qt::AlignBottom);
+	root->addLayout(subtitle_row);
 	QFrame* rule = new QFrame(this);
 	rule->setObjectName(QStringLiteral("Rule"));
 	root->addWidget(rule);
