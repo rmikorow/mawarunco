@@ -107,6 +107,13 @@ This repository is public so that anyone can check what the program does.
     (socket, handshake), [`3rdparty/ggrs-capi/src/spectate.rs`](3rdparty/ggrs-capi/src/spectate.rs)
     (spectators), [`pcsx2/Rollback/Netplay.cpp`](pcsx2/Rollback/Netplay.cpp)
     (session, input handshake for button config and names).
+- **Update check:** once per start, the start window asks GitHub
+  (`api.github.com`) for the latest Mawarunco release; it sends only the
+  program version (as user agent). With a newer release, *UPDATE TO ...*
+  appears next to the version: it downloads the update from this repository's
+  releases, checks its SHA-256 and lets PCSX2's updater replace the program
+  files (settings, BIOS, game and own challenges stay). Turn the check off
+  with `CheckForUpdates = false` under `[Launcher]` in `inis\PCSX2.ini`.
 - **Room list (lobby):**
   - Used only while the online page is open or you host a room. HTTPS only,
     certificates are checked; the server refuses plain HTTP.

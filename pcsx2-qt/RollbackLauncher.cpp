@@ -139,6 +139,11 @@ static const char* LAUNCHER_STYLE = R"(
 QLabel#Title { color: #f3e7c4; font-size: 26px; font-weight: 800; letter-spacing: 3px; }
 QLabel#Subtitle { color: #c8a24a; font-size: 12px; font-weight: 600; letter-spacing: 6px; }
 QLabel#Version { color: #8a8178; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+QPushButton#Update {
+	color: #1a0c14; background: #e0c27a; border: none; border-radius: 3px;
+	padding: 3px 10px; font-size: 11px; font-weight: 700; letter-spacing: 1px;
+}
+QPushButton#Update:hover { background: #f0d48c; }
 QLabel#PageTitle { color: #f3e7c4; font-size: 18px; font-weight: 700; letter-spacing: 2px; }
 QLabel#Hint { color: #a99f93; font-size: 12px; }
 QLabel#Status { color: #cfc6b8; font-size: 12px; }
@@ -264,6 +269,14 @@ RollbackLauncher::RollbackLauncher()
 	QHBoxLayout* subtitle_row = new QHBoxLayout();
 	subtitle_row->addWidget(subtitle);
 	subtitle_row->addStretch(1);
+	// Shown when the update check finds a newer release.
+	m_update_button = new QPushButton(this);
+	m_update_button->setObjectName(QStringLiteral("Update"));
+	m_update_button->setCursor(Qt::PointingHandCursor);
+	m_update_button->hide();
+	connect(m_update_button, &QPushButton::clicked, this, &RollbackLauncher::onUpdateClicked);
+	subtitle_row->addWidget(m_update_button, 0, Qt::AlignBottom);
+	subtitle_row->addSpacing(10);
 	subtitle_row->addWidget(version, 0, Qt::AlignBottom);
 	root->addLayout(subtitle_row);
 	QFrame* rule = new QFrame(this);
@@ -847,6 +860,59 @@ RollbackLauncher::RollbackLauncher()
 	connect(g_emu_thread, &EmuThread::onVMStopped, this, &RollbackLauncher::showAgain);
 
 	refreshStatus();
+
+	// Update check, once per start, a moment after the window is up ([Launcher] CheckForUpdates = false: never).
+	m_update = std::make_unique<LauncherUpdate>(this);
+	if (Host::GetBaseBoolSettingValue(SECTION, "CheckForUpdates", true))
+		QTimer::singleShot(1500, this, &RollbackLauncher::checkForUpdate);
+}
+
+void RollbackLauncher::checkForUpdate()
+{
+	m_update->check([this](std::optional<LauncherUpdate::Release> release) {
+		m_release = std::move(release);
+		if (!m_release)
+			return;
+		m_update_button->setText(tr("UPDATE TO %1").arg(m_release->tag));
+		m_update_button->setToolTip(tr("Mawarunco %1 is available. Click to download and install it.").arg(m_release->tag));
+		m_update_button->show();
+	});
+}
+
+void RollbackLauncher::onUpdateClicked()
+{
+	if (!m_release || QtHost::IsVMValid())
+		return;
+	const LauncherUpdate::Release release = *m_release;
+	if (release.archive_url.empty() || release.checksum_url.empty())
+	{
+		// A release without the update archive: the release page has the setup.
+		QDesktopServices::openUrl(QUrl(release.page_url));
+		return;
+	}
+	QMessageBox box(QMessageBox::Question, windowTitle(),
+		tr("Mawarunco %1 is available (you have %2).\n\nDownload and install it now? Mawarunco closes and starts "
+		   "again. Your settings, BIOS, game and own challenges stay.")
+			.arg(release.tag, QString::fromUtf8(BuildVersion::GitRev)),
+		QMessageBox::Yes | QMessageBox::No, this);
+	box.setDetailedText(release.notes);
+	box.setDefaultButton(QMessageBox::Yes);
+	if (box.exec() != QMessageBox::Yes)
+		return;
+	QString error;
+	if (!m_update->install(release, this, &error))
+	{
+		QMessageBox fail(QMessageBox::Warning, windowTitle(),
+			tr("The update could not be installed: %1\n\nYou can download it from the release page instead.").arg(error),
+			QMessageBox::Ok, this);
+		QPushButton* open = fail.addButton(tr("Open release page"), QMessageBox::ActionRole);
+		fail.exec();
+		if (fail.clickedButton() == open)
+			QDesktopServices::openUrl(QUrl(release.page_url));
+		return;
+	}
+	// The updater waits for this process to end.
+	close();
 }
 
 void RollbackLauncher::reloadChallenges()

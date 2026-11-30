@@ -15,8 +15,11 @@ param(
     # Folder of the cargo home (for the GGRS license files); derived when empty.
     [string]$CargoHome = '',
     # Also build a patch for players who already have the package: program, guide and source only, no
-    # settings (their controller mapping, button config, delay and host address stay).
+    # settings (their controller mapping, button config, delay and host address stay). With it comes
+    # dist\Mawarunco-Update-v<version>.7z, the same files plus PCSX2's updater.exe, for the update from the
+    # start window (the updater reads only 7z; needs 7-Zip, from -SevenZipPath or the usual install folder).
     [switch]$Update,
+    [string]$SevenZipPath = '',
     # Also build the installer dist\Mawarunco-Setup-v<version>.exe (Inno Setup 6). ISCC.exe comes from
     # -IsccPath, the MAWARUNCO_ISCC environment variable, the PATH or the usual install folders.
     [switch]$Installer,
@@ -198,7 +201,7 @@ finally { Pop-Location }
 # ---- Zip ----------------------------------------------------------------------------------------------
 # Only the newest package (and patch) stays in dist, so it is always clear which one to send. Only zip
 # files and their checksum files are removed, never a folder (dist may hold a player's unpacked copy).
-Get-ChildItem $dist -File | Where-Object { $_.Name -match '^(FUC-Netplay|Mawarunco)-((Patch-)?(\d{8}|v[\w.-]+)\.zip|Setup-(v[\w.-]+|[\d.]+)\.exe)(\.sha256\.txt)?$' } |
+Get-ChildItem $dist -File | Where-Object { $_.Name -match '^(FUC-Netplay|Mawarunco)-((Patch-)?(\d{8}|v[\w.-]+)\.zip|Setup-(v[\w.-]+|[\d.]+)\.exe|Update-v[\w.-]+\.7z)(\.sha256\.txt)?$' } |
     Remove-Item -Force
 $zip = Join-Path $dist "Mawarunco-v$releaseVersion.zip"
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
@@ -234,6 +237,25 @@ if ($Update) {
     "$uhash  $(Split-Path $uzip -Leaf)" | Set-Content "$uzip.sha256.txt" -Encoding ascii
     Write-Host ("Patch:   {0} ({1:N0} MB)" -f $uzip, ((Get-Item $uzip).Length / 1MB))
     Write-Host "SHA-256: $uhash"
+
+    # Update archive for the start window: the patch files (without its readme) plus updater.exe. The start
+    # window takes the updater out of the archive and starts it; the updater skips its own entry.
+    $sevenZip = if ($SevenZipPath) { $SevenZipPath } else { Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+    if (-not (Test-Path $sevenZip)) { throw "7-Zip not found ($sevenZip); pass -SevenZipPath." }
+    if (-not (Test-Path (Join-Path $bin 'updater.exe'))) { throw 'bin\updater.exe missing (build the updater project).' }
+    $u7 = Join-Path $staging 'update7z'
+    Copy-Item $upd -Destination $u7 -Recurse
+    Remove-Item (Join-Path $u7 'PATCH_README.txt')
+    Copy-Item (Join-Path $bin 'updater.exe') -Destination $u7
+    $u7z = Join-Path $dist "Mawarunco-Update-v$releaseVersion.7z"
+    if (Test-Path $u7z) { Remove-Item $u7z -Force }
+    Push-Location $u7
+    try { & $sevenZip a -t7z -mx=9 $u7z '*' | Out-Null; if ($LASTEXITCODE -ne 0) { throw "7-Zip failed ($LASTEXITCODE)" } }
+    finally { Pop-Location }
+    $u7hash = (Get-FileHash $u7z -Algorithm SHA256).Hash
+    "$u7hash  $(Split-Path $u7z -Leaf)" | Set-Content "$u7z.sha256.txt" -Encoding ascii
+    Write-Host ("Update:  {0} ({1:N0} MB)" -f $u7z, ((Get-Item $u7z).Length / 1MB))
+    Write-Host "SHA-256: $u7hash"
 }
 
 # ---- Installer ----------------------------------------------------------------------------------------------

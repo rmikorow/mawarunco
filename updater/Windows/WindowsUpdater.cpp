@@ -482,7 +482,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	if (!updater.CommitUpdate())
 	{
 		progress.ModalError(
-			"Failed to commit update. Your installation may be corrupted, please re-download a fresh version from pcsx2.net.");
+			"Failed to commit update. Your installation may be damaged, please install the setup from the Mawarunco release page.");
 		return 1;
 	}
 
@@ -494,9 +494,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	{
 		const std::string full_path = destination_directory + FS_OSPATH_SEPARATOR_STR + actual_exe;
 		progress.DisplayFormattedInformation("Moving '%s' to '%S'", full_path.c_str(), program_to_launch.c_str());
-		const bool ok = MoveFileExW(FileSystem::GetWin32Path(full_path).c_str(),
-			FileSystem::GetWin32Path(StringUtil::WideStringToUTF8String(program_to_launch)).c_str(),
-			MOVEFILE_REPLACE_EXISTING);
+		// Rollback fork: nothing to move when the new exe already has the program's name (Mawarunco.exe).
+		const std::wstring from = FileSystem::GetWin32Path(full_path);
+		const std::wstring to = FileSystem::GetWin32Path(StringUtil::WideStringToUTF8String(program_to_launch));
+		const bool ok = (_wcsicmp(from.c_str(), to.c_str()) == 0) || MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING);
 		if (!ok)
 		{
 			progress.DisplayFormattedModalError("Failed to rename '%s' to %S", full_path.c_str(), program_to_launch.c_str());
@@ -505,7 +506,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	}
 	else
 	{
-		progress.ModalError("Couldn't find PCSX2 in update package, please re-download a fresh version from GitHub.");
+		progress.ModalError("Couldn't find Mawarunco.exe in the update, please download the setup from the release page.");
 		return 1;
 	}
 

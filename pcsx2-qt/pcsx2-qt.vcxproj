@@ -181,6 +181,7 @@
     <ClCompile Include="RollbackLauncher.cpp" />
     <ClCompile Include="ChallengeEditor.cpp" />
     <ClCompile Include="LobbyClient.cpp" />
+    <ClCompile Include="LauncherUpdate.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="PrecompiledHeader.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
@@ -192,6 +193,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AsyncDialogs.h" />
+    <ClInclude Include="LauncherUpdate.h" />
     <QtMoc Include="SetupWizardDialog.h" />
     <QtMoc Include="Settings\InterfaceSettingsWidget.h" />
     <QtMoc Include="Settings\GameListSettingsWidget.h" />

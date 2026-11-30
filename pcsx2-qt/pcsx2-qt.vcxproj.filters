@@ -45,6 +45,7 @@
     <ClCompile Include="RollbackLauncher.cpp" />
     <ClCompile Include="ChallengeEditor.cpp" />
     <ClCompile Include="LobbyClient.cpp" />
+    <ClCompile Include="LauncherUpdate.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="$(IntDir)qrc_resources.cpp">
       <Filter>Resources</Filter>
@@ -295,6 +296,7 @@
     <ClInclude Include="PrecompiledHeader.h" />
     <ClInclude Include="AsyncDialogs.h" />
     <ClInclude Include="QtUtils.h" />
+    <ClInclude Include="LauncherUpdate.h" />
     <ClInclude Include="SettingWidgetBinder.h" />
     <ClInclude Include="Settings\HddCreateQt.h">
       <Filter>Settings</Filter>

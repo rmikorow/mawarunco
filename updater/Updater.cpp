@@ -422,7 +422,8 @@ std::string Updater::FindPCSX2Exe() const
 		const std::string& name = file.destination_filename;
 		if (name.find(FS_OSPATH_SEPARATOR_CHARACTER) != name.npos)
 			continue; // Main exe is expected to be at the top level
-		if (!StringUtil::StartsWithNoCase(name, "pcsx2"))
+		// Rollback fork: the program is called Mawarunco.exe.
+		if (!StringUtil::StartsWithNoCase(name, "pcsx2") && !StringUtil::StartsWithNoCase(name, "mawarunco"))
 			continue;
 		if (!StringUtil::EndsWithNoCase(name, "exe"))
 			continue;

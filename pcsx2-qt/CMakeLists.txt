@@ -38,6 +38,8 @@ target_sources(pcsx2-qt PRIVATE
 	Translations.cpp
 	QtHost.cpp
 	QtHost.h
+	LauncherUpdate.cpp
+	LauncherUpdate.h
 	LobbyClient.cpp
 	LobbyClient.h
 	ChallengeEditor.cpp

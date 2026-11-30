@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "LauncherUpdate.h"
+
 #include "pcsx2/Input/InputManager.h"
 #include "pcsx2/Rollback/Challenges.h"
 #include "pcsx2/Rollback/FucButtons.h"
@@ -15,6 +17,8 @@
 
 #include <array>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <unordered_map>
 #include <string>
 
@@ -94,6 +98,9 @@ private:
 	std::string lobbyName();
 	/// Removes the room this player hosts from the lobby (game ended, boot failed, program closes).
 	void closeOwnRoom();
+	/// Update from the start window: ask GitHub for a newer release, then download and install it.
+	void checkForUpdate();
+	void onUpdateClicked();
 	/// Starts or stops the room list refresh (only while the rooms tab is shown).
 	void updateRoomRefresh();
 	/// PLAY / SPECTATE follow the selected entry of the room list.
@@ -143,6 +150,9 @@ private:
 	QPushButton* m_watch_button = nullptr;        // SPECTATE: watch the selected running match
 	QPushButton* m_watch_direct_button = nullptr; // watch the match of the typed-in host address
 	LobbyClient* m_lobby = nullptr;
+	std::unique_ptr<LauncherUpdate> m_update;
+	std::optional<LauncherUpdate::Release> m_release; // newer release found by the update check
+	QPushButton* m_update_button = nullptr;           // next to the version, shown when there is one
 	QTimer* m_room_refresh = nullptr;   // room list, every few seconds while shown
 	QTimer* m_room_heartbeat = nullptr; // keeps the own room listed
 	bool m_rooms_pending = false;
