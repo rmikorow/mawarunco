@@ -1,5 +1,4 @@
 # Form syntax: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-githubs-form-schema
-# Mawarunco's start window opens this form (?template=bug_report.yml&version=...) after packing the logs.
 name: Bug report
 description: Something in Mawarunco does not work (crash, desync, freeze, wrong picture, start window, update ...)
 title: "[Bug] "
@@ -8,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! The quickest way: click **Report a bug** at the bottom of Mawarunco's start window. It packs your logs into a zip (IP addresses and your user name removed) and opens this form.
+        Thanks for reporting! First click **Report a bug** at the bottom of Mawarunco's start window: it packs your description and logs into one zip (IP addresses and your user name removed). Attach that zip below.
 
         This is an unofficial fork. Please do **not** report Mawarunco problems to the PCSX2 team. Never upload a BIOS, a game image or links to them.
 

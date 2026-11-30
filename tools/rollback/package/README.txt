@@ -149,11 +149,12 @@ To end a game: close the game window; the start window comes back.
 5. After a test
 ---------------
 
-Found a bug? Click "Report a bug" at the bottom of the start window. It
-packs your recent logs into logs\Mawarunco-bugreport-<date>-<time>.zip
-(IP addresses, your user name and computer name removed) and opens the bug
-report form on GitHub (free account needed). Describe what happened and
-drag the zip into the form.
+Found a bug? Click "Report a bug" at the bottom of the start window,
+describe what happened and click "Create zip". Your description and recent
+logs go into logs\Mawarunco-bugreport-<date>-<time>.zip (IP addresses, your
+user name and computer name removed; you can open it and check). Send that
+file to the developer, e.g. in a Discord message. Nothing is sent by the
+program.
 
 The "Logs" button at the bottom of the start window opens the logs folder.
 

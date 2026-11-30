@@ -73,16 +73,26 @@ Windows SmartScreen may warn because the files are not signed ("More info" →
 
 ### Reporting bugs
 
-Click **Report a bug** at the bottom of the start window. It packs your recent
-logs, settings and system information into
-`logs/Mawarunco-bugreport-<date>-<time>.zip` and opens the
-[bug report form](https://github.com/rmikorow/mawarunco/issues/new?template=bug_report.yml)
-(a free GitHub account is needed). Describe what happened and drag the zip into
-the form. Before packing, IP addresses (replaced by `<ip1>`, `<ip2>`, ...), your
-Windows user folder, user and computer name, the last host address and secrets
-in the settings are removed; the newest crash dump (program memory at a crash)
-is included only if you leave its box ticked. Code:
-[`pcsx2/Rollback/BugReport.cpp`](pcsx2/Rollback/BugReport.cpp).
+Click **Report a bug** at the bottom of the start window, describe what
+happened and click **Create zip**. Your description, recent logs, settings and
+system information go into `logs/Mawarunco-bugreport-<date>-<time>.zip`, which
+is then shown in Explorer. Send that file to the developer yourself (for
+example in a Discord message); the program sends nothing. With a GitHub account
+you can also attach it to an [issue](https://github.com/rmikorow/mawarunco/issues/new/choose).
+
+- Before packing, IP addresses (replaced by `<ip1>`, `<ip2>`, ...), your Windows
+  user folder, user and computer name, the last host address and secrets in the
+  settings are removed. You can open the zip and read every file.
+- The zip holds only text files, plus the newest crash dump (program memory at
+  a crash) if you leave its box ticked.
+- `manifest.txt` lists every file with size and SHA-256. The developer checks
+  each received zip with
+  [`tools/rollback/check-bugreport.py`](tools/rollback/check-bugreport.py):
+  only the known file names, size limits, text only, matching manifest and
+  time stamps that agree to the second.
+  Anything else is rejected unopened, so a fake "bug report" cannot smuggle in
+  a program.
+- Code: [`pcsx2/Rollback/BugReport.cpp`](pcsx2/Rollback/BugReport.cpp).
 
 ## Security and transparency
 
@@ -155,7 +165,7 @@ This repository is public so that anyone can check what the program does.
   the program writes only diagnostic dumps and a performance report per
   session (`logs/perf-*.txt`: PC, timings, memory; no addresses, paths or
   names) into its own `logs` folder. **Report a bug** writes its zip there
-  too; nothing is uploaded, you attach it yourself.
+  too; nothing is uploaded, you pass it on yourself.
   The start window copies the BIOS you choose into the `bios` folder.
 - **Game memory changes:**
   - The boot shortcut and the game features write a few values into

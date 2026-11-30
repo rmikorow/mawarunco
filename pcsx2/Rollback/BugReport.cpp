@@ -6,6 +6,7 @@
 #include "BuildVersion.h"
 #include "Config.h"
 
+#include "common/Console.h"
 #include "common/Error.h"
 #include "common/FileSystem.h"
 #include "common/Path.h"
@@ -28,6 +29,56 @@ namespace BugReport
 	static constexpr size_t LOG_HEAD = 1u << 20; // a long log keeps its start (system, settings) ...
 	static constexpr size_t LOG_TAIL = 5u << 20; // ... and its end (where the problem happened)
 	static constexpr std::time_t DUMP_MAX_AGE = 14 * 24 * 60 * 60;
+	static constexpr int MANIFEST_FORMAT = 1;
+
+	/// SHA-256 (FIPS 180-4) as lower-case hex, for the manifest.
+	static std::string Sha256Hex(std::string_view data)
+	{
+		static constexpr u32 K[64] = {0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+			0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+			0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152,
+			0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138,
+			0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70,
+			0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+			0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa,
+			0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+		u32 h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+		auto rotr = [](u32 x, int n) { return (x >> n) | (x << (32 - n)); };
+		std::string msg(data);
+		const u64 bits = static_cast<u64>(data.size()) * 8;
+		msg.push_back(static_cast<char>(0x80));
+		while (msg.size() % 64 != 56)
+			msg.push_back('\0');
+		for (int i = 7; i >= 0; i--)
+			msg.push_back(static_cast<char>((bits >> (i * 8)) & 0xff));
+		for (size_t chunk = 0; chunk < msg.size(); chunk += 64)
+		{
+			u32 w[64];
+			for (int i = 0; i < 16; i++)
+			{
+				const unsigned char* p = reinterpret_cast<const unsigned char*>(msg.data() + chunk + i * 4);
+				w[i] = (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | u32(p[3]);
+			}
+			for (int i = 16; i < 64; i++)
+			{
+				const u32 s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+				const u32 s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+				w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+			}
+			u32 a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+			for (int i = 0; i < 64; i++)
+			{
+				const u32 t1 = hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i];
+				const u32 t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+				hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+			}
+			h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+		}
+		std::string hex;
+		for (u32 v : h)
+			hex += fmt::format("{:08x}", v);
+		return hex;
+	}
 
 	static bool IsWordChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
 
@@ -226,47 +277,95 @@ namespace BugReport
 		return std::vector<FILESYSTEM_FIND_DATA>(files.begin(), files.end());
 	}
 
-	static std::string Stamp(const char* format)
+	static std::tm LocalTime(std::time_t t)
 	{
-		const std::time_t now = std::time(nullptr);
 		std::tm tm = {};
 #ifdef _WIN32
-		localtime_s(&tm, &now);
+		localtime_s(&tm, &t);
 #else
-		localtime_r(&now, &tm);
+		localtime_r(&t, &tm);
 #endif
+		return tm;
+	}
+
+	static std::string Stamp(std::time_t t, const char* format)
+	{
+		const std::tm tm = LocalTime(t);
 		char buf[32];
 		std::strftime(buf, sizeof(buf), format, &tm);
 		return buf;
 	}
 
+	/// Local time zone as "+0100" (computed, strftime's %z differs between C libraries).
+	static std::string ZoneOffset(std::time_t t)
+	{
+		const std::tm local = LocalTime(t);
+		std::tm utc = {};
+#ifdef _WIN32
+		gmtime_s(&utc, &t);
+#else
+		gmtime_r(&t, &utc);
+#endif
+		int minutes = (local.tm_hour - utc.tm_hour) * 60 + (local.tm_min - utc.tm_min);
+		const int day = (local.tm_year - utc.tm_year) * 400 + (local.tm_yday - utc.tm_yday);
+		if (day > 0)
+			minutes += 24 * 60;
+		else if (day < 0)
+			minutes -= 24 * 60;
+		const int a = std::abs(minutes);
+		return fmt::format("{}{:02}{:02}", minutes < 0 ? '-' : '+', a / 60, a % 60);
+	}
+
 	std::optional<Result> Create(const Options& options, Error* error)
 	{
-		// Contents first (name in the zip, data); the buffers must live until zip_close().
-		std::vector<std::pair<std::string, std::string>> entries;
+		// One moment for every time stamp in the report (zip name, system.txt, manifest, zip entry times, the
+		// marker in emulog.txt), so tools/rollback/check-bugreport.py can compare them to the second.
+		const std::time_t now = std::time(nullptr);
+		const std::string zip_name = fmt::format("Mawarunco-bugreport-{}.zip", Stamp(now, "%Y%m%d-%H%M%S"));
+		const std::string created = Stamp(now, "%Y-%m-%d %H:%M:%S");
+		Console.WriteLn(fmt::format("Bug report: {}", zip_name));
+
+		// Contents first (name in the zip, data, modification time); the buffers must live until zip_close().
+		// Files read from disk keep their own modification time, generated ones get the report time.
+		struct Entry
+		{
+			std::string name;
+			std::string data;
+			std::time_t mtime;
+		};
+		std::vector<Entry> entries;
 
 		std::string system = fmt::format("Mawarunco {} ({})\nReport created {}\n", BuildVersion::GitRev,
-			BuildVersion::GitHash, Stamp("%Y-%m-%d %H:%M"));
+			BuildVersion::GitHash, created);
 		if (!options.system_info.empty())
 			system += options.system_info + "\n";
-		entries.emplace_back("system.txt", Sanitize(system));
+		entries.push_back({"system.txt", Sanitize(system), now});
+		if (!options.report_text.empty())
+			entries.push_back({"report.txt", Sanitize(options.report_text), now});
 
 		std::vector<FILESYSTEM_FIND_DATA> logs = Newest(EmuFolders::Logs, "emulog*.txt", LOGS);
 		for (const FILESYSTEM_FIND_DATA& f : Newest(EmuFolders::Logs, "perf-*.txt", LOGS))
 			logs.push_back(f);
 		for (const FILESYSTEM_FIND_DATA& f : logs)
 		{
+			// With file logging off, emulog.txt is an old run's log without the marker written above.
+			if (Path::GetFileName(f.FileName) == "emulog.txt" && !Log::IsFileOutputEnabled())
+				continue;
 			if (std::optional<std::string> text = ReadLog(f.FileName))
-				entries.emplace_back(fmt::format("logs/{}", Path::GetFileName(f.FileName)), Sanitize(*text));
+				entries.push_back({fmt::format("logs/{}", Path::GetFileName(f.FileName)), Sanitize(*text),
+					std::min<std::time_t>(f.ModificationTime, now)});
 		}
 
 		const std::string ini = Path::Combine(EmuFolders::Settings, "PCSX2.ini");
 		if (std::optional<std::string> text = ReadLog(ini))
-			entries.emplace_back("PCSX2.ini", SanitizeSettings(*text));
+		{
+			FILESYSTEM_STAT_DATA sd;
+			const std::time_t mtime = FileSystem::StatFile(ini.c_str(), &sd) ? std::min<std::time_t>(sd.ModificationTime, now) : now;
+			entries.push_back({"PCSX2.ini", SanitizeSettings(*text), mtime});
+		}
 
 		if (options.include_crash_dump)
 		{
-			const std::time_t now = std::time(nullptr);
 			for (const char* pattern : {"crash-*.txt", "crash-*.dmp"})
 			{
 				for (const FILESYSTEM_FIND_DATA& f : Newest(EmuFolders::DataRoot, pattern, 1))
@@ -274,11 +373,19 @@ namespace BugReport
 					if (now - f.ModificationTime > DUMP_MAX_AGE)
 						continue;
 					if (std::optional<std::vector<u8>> data = FileSystem::ReadBinaryFile(f.FileName.c_str()))
-						entries.emplace_back(fmt::format("crash/{}", Path::GetFileName(f.FileName)),
-							std::string(reinterpret_cast<const char*>(data->data()), data->size()));
+						entries.push_back({fmt::format("crash/{}", Path::GetFileName(f.FileName)),
+							std::string(reinterpret_cast<const char*>(data->data()), data->size()),
+							std::min<std::time_t>(f.ModificationTime, now)});
 				}
 			}
 		}
+
+		// Last entry: the list of all files with size and SHA-256 (tools/rollback/check-bugreport.py compares it).
+		std::string manifest = fmt::format("Mawarunco bug report, format {}\nversion {}\ncreated {} {}\n", MANIFEST_FORMAT,
+			BuildVersion::GitRev, created, ZoneOffset(now));
+		for (const Entry& e : entries)
+			manifest += fmt::format("{}  {}  {}\n", Sha256Hex(e.data), e.data.size(), e.name);
+		entries.push_back({"manifest.txt", std::move(manifest), now});
 
 		// Older reports go (they only fill the folder).
 		FileSystem::FindResultsArray old;
@@ -288,7 +395,7 @@ namespace BugReport
 			FileSystem::DeleteFilePath(old[i].FileName.c_str());
 
 		Result result;
-		result.zip_path = Path::Combine(EmuFolders::Logs, fmt::format("Mawarunco-bugreport-{}.zip", Stamp("%Y%m%d-%H%M%S")));
+		result.zip_path = Path::Combine(EmuFolders::Logs, zip_name);
 
 		int zerr = 0;
 		zip_t* zf = zip_open(result.zip_path.c_str(), ZIP_CREATE | ZIP_TRUNCATE, &zerr);
@@ -297,18 +404,19 @@ namespace BugReport
 			Error::SetString(error, fmt::format("Cannot create {} (libzip error {}).", result.zip_path, zerr));
 			return std::nullopt;
 		}
-		for (const auto& [name, data] : entries)
+		for (const Entry& e : entries)
 		{
-			zip_source_t* zs = zip_source_buffer(zf, data.data(), data.size(), 0);
-			if (!zs || zip_file_add(zf, name.c_str(), zs, ZIP_FL_ENC_UTF_8 | ZIP_FL_OVERWRITE) < 0)
+			zip_source_t* zs = zip_source_buffer(zf, e.data.data(), e.data.size(), 0);
+			const zip_int64_t index = zs ? zip_file_add(zf, e.name.c_str(), zs, ZIP_FL_ENC_UTF_8 | ZIP_FL_OVERWRITE) : -1;
+			if (index < 0 || zip_file_set_mtime(zf, static_cast<zip_uint64_t>(index), e.mtime, 0) != 0)
 			{
-				if (zs)
+				if (zs && index < 0)
 					zip_source_free(zs);
-				Error::SetString(error, fmt::format("Cannot add {} to the report: {}", name, zip_strerror(zf)));
+				Error::SetString(error, fmt::format("Cannot add {} to the report: {}", e.name, zip_strerror(zf)));
 				zip_discard(zf);
 				return std::nullopt;
 			}
-			result.entries.push_back(name);
+			result.entries.push_back(e.name);
 		}
 		if (zip_close(zf) != 0)
 		{

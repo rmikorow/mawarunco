@@ -853,12 +853,12 @@ RollbackLauncher::RollbackLauncher()
 		QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EmuFolders::Logs)));
 	});
 	footer->addWidget(logs_button);
-	// Bug reports go to the issue tracker on GitHub, with the logs packed into one zip.
+	// Bug reports: the description and the cleaned logs in one zip, which the player hands on (nothing is sent).
 	QPushButton* report_button = new QPushButton(tr("Report a bug"), this);
 	report_button->setObjectName(QStringLiteral("Tab"));
 	report_button->setCursor(Qt::PointingHandCursor);
-	report_button->setToolTip(tr("Packs your recent logs into a zip (IP addresses and your user name removed) and opens "
-								 "a bug report on GitHub."));
+	report_button->setToolTip(tr("Packs your description and recent logs into one zip (IP addresses and your user name "
+								 "removed) for the developer. Nothing is sent."));
 	connect(report_button, &QPushButton::clicked, this, &RollbackLauncher::onReportBugClicked);
 	footer->addWidget(report_button);
 	root->addLayout(footer);
@@ -946,9 +946,7 @@ void RollbackLauncher::onUpdateClicked()
 
 void RollbackLauncher::onReportBugClicked()
 {
-	static constexpr const char* ISSUE_URL = "https://github.com/rmikorow/mawarunco/issues/new";
-
-	// Option texts must match the dropdowns in .github/ISSUE_TEMPLATE/bug_report.yml (GitHub fills them in by text).
+	// Same choices as the GitHub bug report form (.github/ISSUE_TEMPLATE/bug_report.yml).
 	static constexpr const char* AREAS[] = {"Online match", "Spectating", "Training", "Challenges",
 		"Start window / lobby", "Installation / update", "Somewhere else"};
 	static constexpr const char* OFTEN[] = {"Every time", "Sometimes", "Once so far"};
@@ -960,10 +958,10 @@ void RollbackLauncher::onReportBugClicked()
 	QVBoxLayout* l = new QVBoxLayout(&dialog);
 	l->setSpacing(10);
 	QLabel* text = new QLabel(
-		tr("Mawarunco packs your recent logs, settings and system information into a zip file. IP addresses, your "
-		   "Windows user name, the computer name and the last host address are removed first.\n\n"
-		   "Then the bug report form opens on GitHub with your text filled in (a free GitHub account is needed). "
-		   "Drag the zip file into the form and submit it."),
+		tr("Mawarunco packs your description, recent logs, settings and system information into one zip file. "
+		   "IP addresses, your Windows user name, the computer name and the last host address are removed first; "
+		   "you can open the zip and check every file.\n\n"
+		   "Nothing is sent: you give the file to the developer yourself, e.g. in a Discord message."),
 		&dialog);
 	text->setWordWrap(true);
 	l->addWidget(text);
@@ -996,7 +994,7 @@ void RollbackLauncher::onReportBugClicked()
 	dump->setChecked(true);
 	l->addWidget(dump);
 	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-	QPushButton* create = buttons->addButton(tr("Create report"), QDialogButtonBox::AcceptRole);
+	QPushButton* create = buttons->addButton(tr("Create zip"), QDialogButtonBox::AcceptRole);
 	create->setDefault(true);
 	create->setEnabled(false);
 	connect(what, &QPlainTextEdit::textChanged, &dialog,
@@ -1017,6 +1015,15 @@ void RollbackLauncher::onReportBugClicked()
 							  .arg(screen ? qRound(screen->refreshRate()) : 0)
 							  .toStdString();
 	options.include_crash_dump = dump->isChecked();
+	{
+		const QString t = title->text().trimmed();
+		const QString st = steps->toPlainText().trimmed();
+		options.report_text = QStringLiteral("Title: %1\nWhere: %2\nHow often: %3\n\nWhat happened:\n%4\n%5")
+								  .arg(t.isEmpty() ? QStringLiteral("(none)") : t, area->currentText(), often->currentText(),
+									  what->toPlainText().trimmed(),
+									  st.isEmpty() ? QString() : QStringLiteral("\nSteps:\n%1\n").arg(st))
+								  .toStdString();
+	}
 	Error error;
 	const std::optional<BugReport::Result> report = BugReport::Create(options, &error);
 	if (!report)
@@ -1027,7 +1034,7 @@ void RollbackLauncher::onReportBugClicked()
 	}
 	const QString zip = QDir::toNativeSeparators(QString::fromStdString(report->zip_path));
 
-	// The zip, selected in Explorer, ready to be dragged into the form.
+	// The zip, selected in Explorer, ready to be dragged into a message.
 #ifdef _WIN32
 	QProcess explorer;
 	explorer.setProgram(QStringLiteral("explorer.exe"));
@@ -1037,32 +1044,10 @@ void RollbackLauncher::onReportBugClicked()
 	QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EmuFolders::Logs)));
 #endif
 
-	// The form with everything filled in (GitHub takes the form's field ids as URL parameters). Only the zip has to
-	// be dragged in by hand: a web page cannot pick up a file by itself. Long texts are cut, the URL must stay short.
-	const QString zip_name = QString::fromStdString(std::string(Path::GetFileName(report->zip_path)));
-	const QString t = title->text().trimmed();
-	const std::pair<const char*, QString> fields[] = {
-		{"template", QStringLiteral("bug_report.yml")},
-		{"title", t.isEmpty() ? QStringLiteral("[Bug] ") : QStringLiteral("[Bug] %1").arg(t)},
-		{"version", QString::fromUtf8(BuildVersion::GitRev)},
-		{"area", area->currentText()},
-		{"what", what->toPlainText().trimmed().left(2500)},
-		{"steps", steps->toPlainText().trimmed().left(1500)},
-		{"often", often->currentText()},
-		{"logs", QStringLiteral("%1:\n").arg(zip_name)},
-	};
-	QByteArray query;
-	for (const auto& [key, value] : fields)
-	{
-		if (value.isEmpty())
-			continue;
-		query += (query.isEmpty() ? "?" : "&") + QByteArray(key) + '=' + QUrl::toPercentEncoding(value);
-	}
-	QDesktopServices::openUrl(QUrl::fromEncoded(QByteArray(ISSUE_URL) + query));
-
 	QMessageBox::information(this, windowTitle(),
-		tr("The report is ready:\n%1\n\nThe bug report form has opened in your browser with your text filled in. "
-		   "Drag the zip file into the \"Logs\" field and click \"Create\".").arg(zip));
+		tr("The report is ready:\n%1\n\nIt is selected in the window that opened. Send this file to the developer "
+		   "(e.g. as a Discord message). It contains only text files (and a crash dump, if you included one).")
+			.arg(zip));
 }
 
 void RollbackLauncher::reloadChallenges()

@@ -10,15 +10,19 @@
 
 class Error;
 
-/// Bug reports for the issue tracker: packs the recent logs, the settings and system information into one zip in
-/// the logs folder, which the player attaches to a GitHub issue. IP addresses, the Windows user folder, the user
-/// and computer name, the last host address and secrets in the settings are removed before anything is packed.
+/// Bug reports: packs the player's description, the recent logs, the settings and system information into one
+/// zip in the logs folder, which the player hands to the developer (nothing is sent by the program). IP
+/// addresses, the Windows user folder, the user and computer name, the last host address and secrets in the
+/// settings are removed before anything is packed. manifest.txt lists every file with size and SHA-256;
+/// tools/rollback/check-bugreport.py checks a received zip against a fixed list of allowed files.
 namespace BugReport
 {
 	struct Options
 	{
 		/// Extra lines for system.txt (the frontend adds what it knows: OS, screen, ...).
 		std::string system_info;
+		/// The player's description (report.txt), cleaned like the logs.
+		std::string report_text;
 		/// Also pack the newest crash dump (program memory at the moment of a crash), if one is recent.
 		bool include_crash_dump = true;
 	};
