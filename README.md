@@ -36,7 +36,8 @@ SCPH-10000) and your own copy of the game.
 | **No shared savestates** | Each player boots their own copy, straight to the character select of *Vs. 2P* or *Practice*, with all characters unlocked. |
 | **Your button config everywhere** | The game's own button config, set once in the start window: click an action, press the button. You keep your layout as player 1 or player 2. |
 | **Player names** | Shown above the health bar next to the win counter, e.g. `MAWARU / 2WINS`. |
-| **Start window** | Online, training, button config and display: 4:3 resolutions, window or fullscreen. |
+| **Start window** | Online, training, challenges, button config and display: 4:3 resolutions, window or fullscreen. |
+| **Challenges** | Custom combo missions from YAML files, shown on the game's own combo bar (A / B / C notation), with demos and an editor that builds combos from each character's measured moves. |
 | **Installer** | Per user, no admin rights. It asks for your BIOS and disc image, and updates keep your settings. |
 | **Desync diagnostics** | Checksums every second; on a desync both sides log per-block memory hashes, so the cause can be found. |
 

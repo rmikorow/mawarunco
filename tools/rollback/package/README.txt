@@ -82,6 +82,18 @@ Run "Mawarunco.exe". The start window opens:
 
 - TRAINING: practice on your own, offline.
 
+- CHALLENGES: combo challenges, offline. Pick a character and a
+  challenge and click "START CHALLENGE": the game starts that character's
+  combo mission with the challenge's combo, and the bar at the top shows
+  each step (numpad notation, A / B / C = weak / medium / strong; 6AB is a
+  throw) and your progress. "Play demo" shows a recorded clear (a demo
+  never counts as cleared). "Edit" / "New in editor" open the challenge
+  editor: click or drag the character's moves into the combo, test it in
+  the game, save. Challenges are YAML files in the "challenges" folder:
+  default.yaml comes with Mawarunco (updates replace it), your own go into
+  other files there (the editor saves to custom.yaml) and are kept.
+  F7 in the game shows the move log (the move IDs a combo used).
+
 - DISPLAY: resolution (common 4:3 sizes, 640 x 480 to 2880 x 2160) and
   window or fullscreen. The game is rendered at least as sharp as the
   chosen resolution; in a window it gets exactly that size (or the largest
