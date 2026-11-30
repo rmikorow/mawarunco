@@ -81,6 +81,9 @@ static constexpr int DEFAULT_DELAY = 1;
 static constexpr int DEFAULT_ROLLBACK = 2;
 static constexpr int MAX_DELAY = 3;
 static constexpr int MAX_ROLLBACK = 8;
+// Room list item data (column 0): Qt::UserRole = lobby id, + 1 = needs a code, and these two.
+static constexpr int ROLE_IS_MATCH = Qt::UserRole + 2;   // running match (spectate) instead of an open room (play)
+static constexpr int ROLE_SPECTATORS = Qt::UserRole + 3; // spectators of a running match
 static constexpr s64 BIOS_SIZE = 4 * 1024 * 1024;
 // The one BIOS Mawarunco runs with: Japan v01.00 (SCPH-10000). Rollback needs both players to compute the same
 // game bit for bit, and another BIOS version boots into different memory and timing, so every other BIOS is
@@ -149,6 +152,8 @@ QScrollBar::handle:vertical { background: rgba(200, 162, 74, 90); border-radius:
 QScrollBar::handle:vertical:hover { background: rgba(200, 162, 74, 160); }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+QFrame#ThickRule { background: rgba(200, 162, 74, 150); max-height: 3px; min-height: 3px; border: none; }
+QFrame#ThinRule { background: rgba(200, 162, 74, 60); max-height: 1px; min-height: 1px; border: none; }
 QFrame#Rule { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #c8a24a, stop:1 transparent); max-height: 1px; min-height: 1px; border: none; }
 QFrame#Panel { background: rgba(10, 6, 10, 150); border: 1px solid rgba(200, 162, 74, 60); border-radius: 6px; }
 
@@ -305,10 +310,13 @@ RollbackLauncher::RollbackLauncher()
 		QLabel* t = new QLabel(page_title, page);
 		t->setObjectName(QStringLiteral("PageTitle"));
 		l->addWidget(t);
-		QLabel* d = new QLabel(description, page);
-		d->setObjectName(QStringLiteral("Hint"));
-		d->setWordWrap(true);
-		l->addWidget(d);
+		if (!description.isEmpty())
+		{
+			QLabel* d = new QLabel(description, page);
+			d->setObjectName(QStringLiteral("Hint"));
+			d->setWordWrap(true);
+			l->addWidget(d);
+		}
 		*content = l;
 		return page;
 	};
@@ -320,13 +328,11 @@ RollbackLauncher::RollbackLauncher()
 	};
 
 	// ---- Page: online ------------------------------------------------------------------------------------
-	// One scrollable page: rooms first (the usual way to find a game), then the settings the host decides,
-	// then the direct connection by IP address.
+	// Top: name and country. Middle: one list of open rooms (to play) and running matches (to spectate);
+	// double-click plays or spectates. Below: PLAY / SPECTATE for the selected entry and HOST for an own room
+	// with the host's delay and rollback. Bottom: the direct connection by IP address.
 	QVBoxLayout* online = nullptr;
-	QFrame* online_page = make_page(tr("ONLINE  -  VS. 2P"),
-		tr("Both players boot their own copy of the game to the character select, all characters unlocked. "
-		   "Each player plays with their own button config."),
-		&online);
+	QFrame* online_page = make_page(tr("ONLINE  -  VS. 2P"), QString(), &online);
 	QScrollArea* online_scroll = new QScrollArea(this);
 	online_scroll->setObjectName(QStringLiteral("PageScroll"));
 	online_scroll->setWidgetResizable(true);
@@ -341,18 +347,16 @@ RollbackLauncher::RollbackLauncher()
 		l->setObjectName(QStringLiteral("Section"));
 		return l;
 	};
-	auto make_hint = [online_page](const QString& text) {
-		QLabel* l = new QLabel(text, online_page);
-		l->setObjectName(QStringLiteral("Hint"));
-		l->setWordWrap(true);
-		return l;
+	auto make_rule = [online_page](bool thick) {
+		QFrame* f = new QFrame(online_page);
+		f->setObjectName(thick ? QStringLiteral("ThickRule") : QStringLiteral("ThinRule"));
+		return f;
 	};
 
-	// Player name (shown above the health bar and in the room list) and country (room list).
-	QGridLayout* you = new QGridLayout();
-	you->setHorizontalSpacing(10);
-	you->setVerticalSpacing(8);
-	you->addWidget(new QLabel(tr("Name"), online_page), 0, 0);
+	// ---- You: name (shown above the health bar and in the room list) and country (room list) ----
+	QHBoxLayout* you = new QHBoxLayout();
+	you->setSpacing(10);
+	you->addWidget(new QLabel(tr("Name"), online_page));
 	m_player_name = new QLineEdit(online_page);
 	m_player_name->setMaxLength(static_cast<int>(FucNames::MAX_LENGTH));
 	m_player_name->setPlaceholderText(tr("YOUR NAME"));
@@ -365,8 +369,9 @@ RollbackLauncher::RollbackLauncher()
 		m_player_name->setText(text.toUpper());
 		m_player_name->setCursorPosition(cursor);
 	});
-	you->addWidget(m_player_name, 0, 1);
-	you->addWidget(new QLabel(tr("Country"), online_page), 0, 2);
+	you->addWidget(m_player_name, 1);
+	you->addSpacing(12);
+	you->addWidget(new QLabel(tr("Country"), online_page));
 	// Preselected from the Windows region (no IP lookup); the player may change or hide it.
 	m_country = new QComboBox(online_page);
 	m_country->setToolTip(tr("Shown next to your name in the room list"));
@@ -395,23 +400,18 @@ RollbackLauncher::RollbackLauncher()
 		Host::SetBaseStringSettingValue(SECTION, "Country", m_country->currentData().toString().toUtf8().constData());
 		Host::CommitBaseSettingChanges();
 	});
-	you->addWidget(m_country, 0, 3);
-	you->setColumnStretch(1, 1);
-	you->setColumnStretch(3, 1);
-	online->addLayout(you);
-	online->addSpacing(6);
-
-	// ---- Rooms ----
-	QHBoxLayout* rooms_header = new QHBoxLayout();
-	rooms_header->addWidget(make_section(tr("ROOMS")));
-	rooms_header->addStretch(1);
+	you->addWidget(m_country, 1);
+	you->addSpacing(12);
 	m_online_count = new QLabel(online_page);
 	m_online_count->setObjectName(QStringLiteral("Counter"));
 	m_online_count->setToolTip(tr("Players with Mawarunco open on the room list, waiting in a room or in a match"));
-	rooms_header->addWidget(m_online_count);
-	online->addLayout(rooms_header);
+	you->addWidget(m_online_count);
+	online->addLayout(you);
+	online->addWidget(make_rule(false));
+
+	// ---- Rooms and matches: one list ----
 	m_room_list = new QTreeWidget(online_page);
-	m_room_list->setHeaderLabels({tr("HOST"), tr("COUNTRY"), tr("DELAY"), tr("ROLLBACK"), tr("ACCESS"), tr("OPEN FOR")});
+	m_room_list->setHeaderLabels({tr("HOST"), tr("COUNTRY"), tr("DELAY"), tr("ROLLBACK"), tr("PLAYERS"), tr("SPECTATORS")});
 	m_room_list->setRootIsDecorated(false);
 	m_room_list->setUniformRowHeights(true);
 	m_room_list->setAlternatingRowColors(true);
@@ -421,8 +421,9 @@ RollbackLauncher::RollbackLauncher()
 	m_room_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
 	for (int column = 1; column < 6; column++)
 		m_room_list->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-	m_room_list->setMinimumHeight(170);
-	online->addWidget(m_room_list);
+	m_room_list->setMinimumHeight(130);
+	m_room_list->setToolTip(tr("Double-click an open room to play, a running match to spectate"));
+	online->addWidget(m_room_list, 1);
 	QHBoxLayout* rooms_status_row = new QHBoxLayout();
 	m_rooms_status = new QLabel(online_page);
 	m_rooms_status->setObjectName(QStringLiteral("Hint"));
@@ -432,125 +433,93 @@ RollbackLauncher::RollbackLauncher()
 	rooms_refresh->setObjectName(QStringLiteral("Tab"));
 	rooms_status_row->addWidget(rooms_refresh);
 	online->addLayout(rooms_status_row);
-	m_join_room_button = make_action(tr("JOIN ROOM  (PLAYER 2)"));
-	m_join_room_button->setEnabled(false);
-	online->addWidget(m_join_room_button);
-	online->addSpacing(4);
+	online->addWidget(make_rule(true));
 
-	// ---- Running matches: watch as a spectator ----
-	online->addWidget(make_section(tr("MATCHES")));
-	m_match_list = new QTreeWidget(online_page);
-	m_match_list->setHeaderLabels({tr("MATCH"), tr("COUNTRY"), tr("ACCESS"), tr("SPECTATORS"), tr("RUNNING FOR")});
-	m_match_list->setRootIsDecorated(false);
-	m_match_list->setUniformRowHeights(true);
-	m_match_list->setAlternatingRowColors(true);
-	m_match_list->setSelectionMode(QAbstractItemView::SingleSelection);
-	m_match_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	m_match_list->header()->setStretchLastSection(false);
-	m_match_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-	for (int column = 1; column < 5; column++)
-		m_match_list->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-	m_match_list->setMinimumHeight(110);
-	online->addWidget(m_match_list);
-	m_watch_button = make_action(tr("WATCH MATCH  (SPECTATOR)"));
-	m_watch_button->setToolTip(tr("Up to 4 spectators per match. You can also join a match that already runs: your game "
-								  "catches up first, then you watch live."));
+	// ---- Play, spectate, host ----
+	QHBoxLayout* actions = new QHBoxLayout();
+	actions->setSpacing(10);
+	m_join_room_button = make_action(tr("PLAY"));
+	m_join_room_button->setToolTip(tr("Join the selected room as player 2.\nBoth players boot their own copy of the game to "
+									  "the character select, all characters unlocked, each with their own button config."));
+	m_join_room_button->setEnabled(false);
+	actions->addWidget(m_join_room_button);
+	m_watch_button = make_action(tr("SPECTATE"));
+	m_watch_button->setToolTip(tr("Watch the selected match. Up to 4 spectators per match; a match that already runs "
+								  "is caught up first, then you watch live."));
 	m_watch_button->setEnabled(false);
-	online->addWidget(m_watch_button);
-	online->addSpacing(4);
-	QHBoxLayout* create_row = new QHBoxLayout();
+	actions->addWidget(m_watch_button);
+	actions->addSpacing(18);
+	m_create_room_button = make_action(tr("HOST"));
+	m_create_room_button->setToolTip(tr("Open a room as player 1 with the delay and rollback next to it.\n"
+										"The room list shows your name, country and settings, never your IP address; the "
+										"player who joins gets it to connect to you.\n"
+										"Rooms usually work without port forwarding; if the other player cannot connect, "
+										"forward UDP port %1 in your router.")
+										 .arg(port));
+	actions->addWidget(m_create_room_button);
+	// The host decides delay and rollback for both players (also for HOST in the direct connection).
+	QLabel* delay_label = new QLabel(tr("Delay"), online_page);
+	delay_label->setToolTip(tr("Input delay in frames for both players. 1 is recommended."));
+	actions->addWidget(delay_label);
+	m_delay_box = new QComboBox(online_page);
+	m_delay_box->setToolTip(delay_label->toolTip());
+	for (int i = 0; i <= MAX_DELAY; i++)
+		m_delay_box->addItem(QString::number(i), i);
+	m_delay_box->setCurrentIndex(m_delay_box->findData(std::clamp(Host::GetBaseIntSettingValue(SECTION, "Delay", DEFAULT_DELAY), 0, MAX_DELAY)));
+	actions->addWidget(m_delay_box);
+	QLabel* rollback_label = new QLabel(tr("Rollback"), online_page);
+	rollback_label->setToolTip(tr("How many frames the game may predict before it waits for the other player. "
+								  "More helps on a high ping."));
+	actions->addWidget(rollback_label);
+	m_rollback_box = new QComboBox(online_page);
+	m_rollback_box->setToolTip(rollback_label->toolTip());
+	for (int i = 1; i <= MAX_ROLLBACK; i++)
+		m_rollback_box->addItem(QString::number(i), i);
+	m_rollback_box->setCurrentIndex(m_rollback_box->findData(std::clamp(Host::GetBaseIntSettingValue(SECTION, "Rollback", DEFAULT_ROLLBACK), 1, MAX_ROLLBACK)));
+	actions->addWidget(m_rollback_box);
 	m_room_code = new QLineEdit(online_page);
-	m_room_code->setPlaceholderText(tr("Room code (optional, for a private room)"));
-	m_room_code->setToolTip(tr("4 to 16 letters or digits. Only players who know the code can join."));
+	m_room_code->setPlaceholderText(tr("Code (optional)"));
+	m_room_code->setToolTip(tr("A room code makes the room private: 4 to 16 letters or digits, only players who know "
+							   "it can join."));
 	m_room_code->setMaxLength(16);
 	m_room_code->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z0-9]*")), m_room_code));
-	create_row->addWidget(m_room_code, 1);
-	m_create_room_button = make_action(tr("CREATE ROOM  (PLAYER 1)"));
-	create_row->addWidget(m_create_room_button);
-	online->addLayout(create_row);
-	online->addWidget(make_hint(tr("The room list shows your name, country and settings, never your IP address. The player who "
-								   "joins your room gets your IP address to connect to you, as with a direct connection. "
-								   "Rooms usually work without a port forwarding; if the other player cannot connect, forward UDP port %1 in "
-								   "your router.")
-									.arg(port)));
-	online->addSpacing(10);
+	actions->addWidget(m_room_code, 1);
+	online->addLayout(actions);
+	online->addWidget(make_rule(false));
 
-	// ---- Settings the host decides (rooms and direct) ----
-	online->addWidget(make_section(tr("WHEN YOU HOST")));
-	QGridLayout* host_settings = new QGridLayout();
-	host_settings->setHorizontalSpacing(0);
-	host_settings->setVerticalSpacing(8);
-	host_settings->addWidget(new QLabel(tr("Delay"), online_page), 0, 0);
-	QHBoxLayout* delay_row = new QHBoxLayout();
-	delay_row->setSpacing(0);
-	m_delay_group = new QButtonGroup(this);
-	const int saved_delay = std::clamp(Host::GetBaseIntSettingValue(SECTION, "Delay", DEFAULT_DELAY), 0, MAX_DELAY);
-	for (int i = 0; i <= MAX_DELAY; i++)
-	{
-		QPushButton* b = new QPushButton(QString::number(i), online_page);
-		b->setObjectName(QStringLiteral("Delay"));
-		b->setCheckable(true);
-		b->setChecked(i == saved_delay);
-		b->setMinimumWidth(44);
-		m_delay_group->addButton(b, i);
-		delay_row->addWidget(b);
-	}
-	QLabel* delay_hint = new QLabel(tr("   frames  -  1 recommended"), online_page);
-	delay_hint->setObjectName(QStringLiteral("Hint"));
-	delay_row->addWidget(delay_hint);
-	delay_row->addStretch(1);
-	host_settings->addLayout(delay_row, 0, 1);
-	// Rollback depth: how many frames the game may predict before it waits for the other player.
-	host_settings->addWidget(new QLabel(tr("Rollback"), online_page), 1, 0);
-	QHBoxLayout* rollback_row = new QHBoxLayout();
-	rollback_row->setSpacing(0);
-	m_rollback_group = new QButtonGroup(this);
-	const int saved_rollback = std::clamp(Host::GetBaseIntSettingValue(SECTION, "Rollback", DEFAULT_ROLLBACK), 1, MAX_ROLLBACK);
-	for (int i = 1; i <= MAX_ROLLBACK; i++)
-	{
-		QPushButton* b = new QPushButton(QString::number(i), online_page);
-		b->setObjectName(QStringLiteral("Delay"));
-		b->setCheckable(true);
-		b->setChecked(i == saved_rollback);
-		b->setMinimumWidth(34);
-		m_rollback_group->addButton(b, i);
-		rollback_row->addWidget(b);
-	}
-	QLabel* rollback_hint = new QLabel(tr("   frames  -  more helps on high ping"), online_page);
-	rollback_hint->setObjectName(QStringLiteral("Hint"));
-	rollback_row->addWidget(rollback_hint);
-	rollback_row->addStretch(1);
-	host_settings->addLayout(rollback_row, 1, 1);
-	host_settings->setColumnMinimumWidth(0, 80);
-	online->addLayout(host_settings);
-	online->addWidget(make_hint(tr("The host decides delay and rollback for both players; when you join, the host's values are used.")));
-	m_show_ping = new QCheckBox(tr("Show the ping to the other player in the game"), online_page);
+	// ---- Direct connection: host waits on the port, the joiner types the host's address ----
+	QHBoxLayout* direct_header = new QHBoxLayout();
+	direct_header->addWidget(make_section(tr("DIRECT CONNECT")));
+	direct_header->addStretch(1);
+	m_show_ping = new QCheckBox(tr("Show the ping in the game"), online_page);
+	m_show_ping->setToolTip(tr("Shows the ping to the other player in the game (rooms and direct connections)"));
 	m_show_ping->setChecked(Host::GetBaseBoolSettingValue(SECTION, "ShowPing", true));
 	connect(m_show_ping, &QCheckBox::toggled, this, [](bool on) {
 		Host::SetBaseBoolSettingValue(SECTION, "ShowPing", on);
 		Host::CommitBaseSettingChanges();
 	});
-	online->addWidget(m_show_ping);
-	online->addSpacing(10);
-
-	// ---- Direct connection: host waits on the port, the joiner types the host's address ----
-	online->addWidget(make_section(tr("DIRECT CONNECTION (IP)")));
-	m_host_button = make_action(tr("HOST  (PLAYER 1)"));
-	m_host_button->setToolTip(tr("Waits for the other player on UDP port %1.\nThe port must be forwarded in your router.").arg(port));
-	online->addWidget(m_host_button);
-	online->addWidget(make_hint(tr("Tell the other player your public IP address. Forward UDP port %1 in your router.").arg(port)));
+	direct_header->addWidget(m_show_ping);
+	online->addLayout(direct_header);
 	QHBoxLayout* join_row = new QHBoxLayout();
+	join_row->setSpacing(10);
+	join_row->addWidget(new QLabel(tr("IP"), online_page));
 	m_host_address = new QLineEdit(online_page);
 	m_host_address->setPlaceholderText(tr("Host IP address, e.g. 203.0.113.5"));
+	m_host_address->setToolTip(tr("The host tells you their public IP address and forwards UDP port %1 in their router.").arg(port));
 	m_host_address->setText(QString::fromStdString(Host::GetBaseStringSettingValue(SECTION, "HostAddress", "")));
 	join_row->addWidget(m_host_address, 1);
-	m_join_button = make_action(tr("JOIN  (PLAYER 2)"));
+	m_join_button = make_action(tr("JOIN"));
+	m_join_button->setToolTip(tr("Connect to this host as player 2"));
 	join_row->addWidget(m_join_button);
 	m_watch_direct_button = make_action(tr("WATCH"));
 	m_watch_direct_button->setToolTip(tr("Watch the match of this host as a spectator (up to 4)."));
 	join_row->addWidget(m_watch_direct_button);
+	m_host_button = make_action(tr("HOST"));
+	m_host_button->setToolTip(tr("Wait for the other player on UDP port %1, with the delay and rollback above.\n"
+								 "Tell them your public IP address; the port must be forwarded in your router.")
+								  .arg(port));
+	join_row->addWidget(m_host_button);
 	online->addLayout(join_row);
-	online->addStretch(1);
 
 	m_lobby = new LobbyClient(this);
 	m_room_refresh = new QTimer(this);
@@ -560,13 +529,14 @@ RollbackLauncher::RollbackLauncher()
 	m_room_heartbeat->setInterval(10000);
 	connect(m_room_heartbeat, &QTimer::timeout, this, &RollbackLauncher::sendHeartbeat);
 	connect(rooms_refresh, &QPushButton::clicked, this, &RollbackLauncher::refreshRooms);
-	connect(m_room_list, &QTreeWidget::itemSelectionChanged, this,
-		[this]() { m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty() && m_create_room_button->isEnabled()); });
-	connect(m_room_list, &QTreeWidget::itemDoubleClicked, this, &RollbackLauncher::onJoinRoomClicked);
+	connect(m_room_list, &QTreeWidget::itemSelectionChanged, this, &RollbackLauncher::updateListButtons);
+	connect(m_room_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
+		if (item && item->data(0, ROLE_IS_MATCH).toBool())
+			onWatchMatchClicked();
+		else
+			onJoinRoomClicked();
+	});
 	connect(m_join_room_button, &QPushButton::clicked, this, &RollbackLauncher::onJoinRoomClicked);
-	connect(m_match_list, &QTreeWidget::itemSelectionChanged, this,
-		[this]() { m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty() && m_create_room_button->isEnabled()); });
-	connect(m_match_list, &QTreeWidget::itemDoubleClicked, this, &RollbackLauncher::onWatchMatchClicked);
 	connect(m_watch_button, &QPushButton::clicked, this, &RollbackLauncher::onWatchMatchClicked);
 	connect(m_watch_direct_button, &QPushButton::clicked, this, &RollbackLauncher::onWatchDirectClicked);
 	connect(m_create_room_button, &QPushButton::clicked, this, &RollbackLauncher::onCreateRoomClicked);
@@ -1322,14 +1292,14 @@ void RollbackLauncher::applyWindowSize()
 
 int RollbackLauncher::selectedRollback() const
 {
-	const int id = m_rollback_group->checkedId();
-	return (id >= 1) ? id : DEFAULT_ROLLBACK;
+	const int v = m_rollback_box->currentData().toInt();
+	return (v >= 1) ? v : DEFAULT_ROLLBACK;
 }
 
 int RollbackLauncher::selectedDelay() const
 {
-	const int id = m_delay_group->checkedId();
-	return (id >= 0) ? id : DEFAULT_DELAY;
+	const int v = (m_delay_box->currentIndex() >= 0) ? m_delay_box->currentData().toInt() : -1;
+	return (v >= 0) ? v : DEFAULT_DELAY;
 }
 
 RollbackLauncher::~RollbackLauncher() = default;
@@ -1501,8 +1471,7 @@ void RollbackLauncher::showAgain()
 	for (QPushButton* b : {m_host_button, m_join_button, m_watch_direct_button, m_practice_button, m_create_room_button})
 		b->setEnabled(true);
 	onChallengeSelected();
-	m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
-	m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty());
+	updateListButtons();
 	show();
 	raise();
 	activateWindow();
@@ -1530,6 +1499,16 @@ void RollbackLauncher::updateRoomRefresh()
 		m_room_refresh->stop();
 }
 
+void RollbackLauncher::updateListButtons()
+{
+	// PLAY for an open room, SPECTATE for a running match; neither while a game starts or an own room is open.
+	const QList<QTreeWidgetItem*> selection = m_room_list->selectedItems();
+	const bool idle = m_create_room_button->isEnabled();
+	const bool match = !selection.isEmpty() && selection.first()->data(0, ROLE_IS_MATCH).toBool();
+	m_join_room_button->setEnabled(idle && !selection.isEmpty() && !match);
+	m_watch_button->setEnabled(idle && match);
+}
+
 void RollbackLauncher::refreshRooms()
 {
 	if (m_rooms_pending)
@@ -1544,51 +1523,59 @@ void RollbackLauncher::refreshRooms()
 			m_rooms_status->setText(result.error);
 			return;
 		}
-		// Keep the selection across refreshes.
+		// One list: open rooms first (to play), then running matches (to spectate). Keep the selection.
 		const QList<QTreeWidgetItem*> selection = m_room_list->selectedItems();
 		const QString selected_id = selection.isEmpty() ? QString() : selection.first()->data(0, Qt::UserRole).toString();
 		m_room_list->clear();
-		for (const LobbyClient::Room& room : result.value->rooms)
-		{
+		auto add_row = [this, &selected_id](const QString& id, const QString& host, const QString& country, int delay,
+						   int rollback, bool locked, const QString& players, const QString& spectators, bool match) {
 			// Names are plain item text (never rich text).
 			QTreeWidgetItem* item = new QTreeWidgetItem(m_room_list);
-			item->setText(0, room.host);
-			item->setText(1, room.country.isEmpty() ? QStringLiteral("-") : room.country);
-			if (!room.country.isEmpty())
-				item->setToolTip(1, QLocale::territoryToString(QLocale::codeToTerritory(room.country)));
-			item->setText(2, QString::number(room.delay));
-			item->setText(3, QString::number(room.rollback));
-			item->setText(4, room.locked ? tr("code") : tr("open"));
-			item->setText(5, (room.age_seconds < 60) ? tr("%1 s").arg(room.age_seconds) : tr("%1 min").arg(room.age_seconds / 60));
-			item->setData(0, Qt::UserRole, room.id);
-			item->setData(0, Qt::UserRole + 1, room.locked);
+			item->setText(0, host);
+			if (locked)
+			{
+				item->setIcon(0, QIcon::fromTheme(QStringLiteral("lock-fill")));
+				item->setToolTip(0, tr("Private: needs the room code"));
+			}
+			item->setText(1, country.isEmpty() ? QStringLiteral("-") : country);
+			if (!country.isEmpty())
+				item->setToolTip(1, QLocale::territoryToString(QLocale::codeToTerritory(country)));
+			item->setText(2, (delay >= 0) ? QString::number(delay) : QStringLiteral("-"));
+			item->setText(3, (rollback >= 0) ? QString::number(rollback) : QStringLiteral("-"));
+			item->setText(4, players);
+			item->setText(5, spectators);
+			item->setData(0, Qt::UserRole, id);
+			item->setData(0, Qt::UserRole + 1, locked);
+			item->setData(0, ROLE_IS_MATCH, match);
 			for (int column = 1; column < 6; column++)
 				item->setTextAlignment(column, Qt::AlignCenter);
-			if (room.id == selected_id)
+			if (match)
+			{
+				// Running: dimmer than the open rooms, which are what most players look for.
+				for (int column = 0; column < 6; column++)
+					item->setForeground(column, QColor(0xb8, 0xae, 0x9f));
+			}
+			if (id == selected_id)
 				item->setSelected(true);
+			return item;
+		};
+		for (const LobbyClient::Room& room : result.value->rooms)
+		{
+			QTreeWidgetItem* item = add_row(room.id, room.host, room.country, room.delay, room.rollback, room.locked,
+				QStringLiteral("1 / 2"), QStringLiteral("-"), false);
+			item->setToolTip(4, tr("Waiting for a player for %1").arg((room.age_seconds < 60) ?
+				tr("%1 s").arg(room.age_seconds) : tr("%1 min").arg(room.age_seconds / 60)));
 		}
-		const QList<QTreeWidgetItem*> match_selection = m_match_list->selectedItems();
-		const QString selected_match = match_selection.isEmpty() ? QString() : match_selection.first()->data(0, Qt::UserRole).toString();
-		m_match_list->clear();
 		for (const LobbyClient::Match& match : result.value->matches)
 		{
-			QTreeWidgetItem* item = new QTreeWidgetItem(m_match_list);
-			item->setText(0, match.guest.isEmpty() ? match.host : tr("%1  vs  %2").arg(match.host, match.guest));
-			item->setText(1, match.country.isEmpty() ? QStringLiteral("-") : match.country);
-			if (!match.country.isEmpty())
-				item->setToolTip(1, QLocale::territoryToString(QLocale::codeToTerritory(match.country)));
-			item->setText(2, match.locked ? tr("code") : tr("open"));
-			item->setText(3, QStringLiteral("%1 / 4").arg(match.spectators));
-			item->setText(4, (match.age_seconds < 60) ? tr("%1 s").arg(match.age_seconds) : tr("%1 min").arg(match.age_seconds / 60));
-			item->setData(0, Qt::UserRole, match.id);
-			item->setData(0, Qt::UserRole + 1, match.locked);
-			item->setData(0, Qt::UserRole + 2, match.spectators);
-			for (int column = 1; column < 5; column++)
-				item->setTextAlignment(column, Qt::AlignCenter);
-			if (match.id == selected_match)
-				item->setSelected(true);
+			QTreeWidgetItem* item = add_row(match.id,
+				match.guest.isEmpty() ? match.host : tr("%1  vs  %2").arg(match.host, match.guest), match.country,
+				match.delay, match.rollback, match.locked, QStringLiteral("2 / 2"),
+				QStringLiteral("%1 / 4").arg(match.spectators), true);
+			item->setData(0, ROLE_SPECTATORS, match.spectators);
+			item->setToolTip(4, tr("Running for %1").arg((match.age_seconds < 60) ?
+				tr("%1 s").arg(match.age_seconds) : tr("%1 min").arg(match.age_seconds / 60)));
 		}
-		m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty() && m_create_room_button->isEnabled());
 
 		// Numbers only (no names), so rich text is safe here.
 		m_online_count->setText(QStringLiteral("<span style='color:#6fd08c'>&#9679;</span> ") +
@@ -1598,7 +1585,7 @@ void RollbackLauncher::refreshRooms()
 		if (result.value->playing > 0)
 			text += QLatin1Char(' ') + ((result.value->playing == 1) ? tr("1 match running.") : tr("%1 matches running.").arg(result.value->playing));
 		m_rooms_status->setText(text);
-		m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty() && m_create_room_button->isEnabled());
+		updateListButtons();
 	});
 }
 
@@ -1643,7 +1630,7 @@ void RollbackLauncher::onCreateRoomClicked()
 			if (!result.value)
 			{
 				m_create_room_button->setEnabled(true);
-				m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
+				updateListButtons();
 				m_rooms_status->setText(result.error);
 				QMessageBox::warning(this, windowTitle(), tr("Could not create the room: %1").arg(result.error));
 				return;
@@ -1657,7 +1644,7 @@ void RollbackLauncher::onCreateRoomClicked()
 			{
 				closeOwnRoom();
 				m_create_room_button->setEnabled(true);
-				m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
+				updateListButtons();
 			}
 		});
 }
@@ -1728,7 +1715,7 @@ void RollbackLauncher::closeOwnRoom()
 void RollbackLauncher::onJoinRoomClicked()
 {
 	if (QtHost::IsVMValid() || !m_room_id.isEmpty() || m_room_list->selectedItems().isEmpty() ||
-		!m_create_room_button->isEnabled())
+		m_room_list->selectedItems().first()->data(0, ROLE_IS_MATCH).toBool() || !m_create_room_button->isEnabled())
 	{
 		return;
 	}
@@ -1767,7 +1754,7 @@ void RollbackLauncher::onJoinRoomClicked()
 		if (!result.value)
 		{
 			m_create_room_button->setEnabled(true);
-			m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
+			updateListButtons();
 			m_rooms_status->setText(result.error);
 			QMessageBox::warning(this, windowTitle(), tr("Could not join the room: %1").arg(result.error));
 			refreshRooms();
@@ -1781,7 +1768,7 @@ void RollbackLauncher::onJoinRoomClicked()
 				nullptr))
 		{
 			m_create_room_button->setEnabled(true);
-			m_join_room_button->setEnabled(!m_room_list->selectedItems().isEmpty());
+			updateListButtons();
 		}
 	});
 	});
@@ -1789,8 +1776,8 @@ void RollbackLauncher::onJoinRoomClicked()
 
 void RollbackLauncher::onWatchMatchClicked()
 {
-	if (QtHost::IsVMValid() || !m_room_id.isEmpty() || m_match_list->selectedItems().isEmpty() ||
-		!m_create_room_button->isEnabled())
+	if (QtHost::IsVMValid() || !m_room_id.isEmpty() || m_room_list->selectedItems().isEmpty() ||
+		!m_room_list->selectedItems().first()->data(0, ROLE_IS_MATCH).toBool() || !m_create_room_button->isEnabled())
 	{
 		return;
 	}
@@ -1799,8 +1786,8 @@ void RollbackLauncher::onWatchMatchClicked()
 		QMessageBox::warning(this, windowTitle(), tr("BIOS or game missing or not supported (see below)."));
 		return;
 	}
-	const QTreeWidgetItem* item = m_match_list->selectedItems().first();
-	if (item->data(0, Qt::UserRole + 2).toInt() >= 4)
+	const QTreeWidgetItem* item = m_room_list->selectedItems().first();
+	if (item->data(0, ROLE_SPECTATORS).toInt() >= 4)
 	{
 		QMessageBox::information(this, windowTitle(), tr("Four spectators already watch this match."));
 		return;
@@ -1829,7 +1816,7 @@ void RollbackLauncher::onWatchMatchClicked()
 	m_lobby->watchRoom(id, code, public_port, [this, local_port](LobbyClient::Result<LobbyClient::WatchInfo> result) {
 		if (!result.value)
 		{
-			m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty());
+			updateListButtons();
 			m_rooms_status->setText(result.error);
 			QMessageBox::warning(this, windowTitle(), tr("Could not watch the match: %1").arg(result.error));
 			refreshRooms();
@@ -1839,7 +1826,7 @@ void RollbackLauncher::onWatchMatchClicked()
 		const LobbyClient::WatchInfo& info = *result.value;
 		const std::string port_option = (local_port > 0) ? fmt::format(",port={}", local_port) : std::string();
 		if (!boot(fmt::format("spectate={}:{}{},boot", info.address, info.port, port_option), nullptr))
-			m_watch_button->setEnabled(!m_match_list->selectedItems().isEmpty());
+			updateListButtons();
 	});
 	});
 }

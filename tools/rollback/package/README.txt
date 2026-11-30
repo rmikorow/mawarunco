@@ -60,21 +60,25 @@ Run "Mawarunco.exe". The start window opens:
     Rollback: how many frames the game may predict before it waits for
     the other player (2 is fine for normal ping; more helps on high ping
     but needs a faster PC).
-    Delay: input delay, 1 frame recommended. Both players should pick the
-    same value. A higher value helps against rollback stutter on high ping.
+    Delay: input delay, 1 frame recommended (0 to 3). A higher value helps
+    against rollback stutter on high ping.
     Country: shown next to your name in the room list (taken from your
     Windows region; "(not shown)" hides it).
-    ROOMS (top of the page): the list of open rooms, with the number of
-    players online. "CREATE ROOM" lists your room (with a room code if you
-    enter one: only players who know it can join) and waits for a player.
-    Pick a room and click "JOIN ROOM" to play. Hosting a room still needs
-    the port forwarding (1c). If the player who took your room does not
-    connect within about 40 seconds, your room is listed again.
-    WHEN YOU HOST: delay and rollback (see below), and whether the game
-    shows the ping to the other player (top left, updated every 2 seconds).
-    DIRECT CONNECTION (IP): the host clicks "HOST (PLAYER 1)" and tells the
+    The list in the middle: open rooms (players 1 / 2) and running matches
+    (players 2 / 2, with their spectators); a lock marks a private room.
+    Pick an open room and click "PLAY", or a running match and click
+    "SPECTATE" - or just double-click it.
+    "HOST" opens your own room with the delay and rollback next to it (and
+    a room code if you enter one: only players who know it can join), then
+    waits for a player. Rooms usually work without port forwarding; if the
+    other player cannot connect, forward the port (1c). If the player who
+    took your room does not connect within about 40 seconds, your room is
+    listed again.
+    DIRECT CONNECT (IP): the host clicks "HOST" in that row and tells the
     other player their public IP address (e.g. from whatismyipaddress.com);
-    the other player enters it and clicks "JOIN (PLAYER 2)".
+    the other player enters it and clicks "JOIN" (or "WATCH" to spectate).
+    "Show the ping in the game": the ping to the other player, top left,
+    updated every 2 seconds.
 
 - TRAINING: practice on your own, offline.
 
