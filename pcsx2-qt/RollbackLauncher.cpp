@@ -876,6 +876,9 @@ void RollbackLauncher::checkForUpdate()
 		m_update_button->setText(tr("UPDATE TO %1").arg(m_release->tag));
 		m_update_button->setToolTip(tr("Mawarunco %1 is available. Click to download and install it.").arg(m_release->tag));
 		m_update_button->show();
+		// Ask once per start (nothing is downloaded before the player agrees); "Later" keeps the button.
+		if (isVisible() && !QtHost::IsVMValid())
+			onUpdateClicked();
 	});
 }
 
@@ -884,21 +887,26 @@ void RollbackLauncher::onUpdateClicked()
 	if (!m_release || QtHost::IsVMValid())
 		return;
 	const LauncherUpdate::Release release = *m_release;
-	if (release.archive_url.empty() || release.checksum_url.empty())
+	const bool installable = !release.archive_url.empty() && !release.checksum_url.empty();
+	QMessageBox box(QMessageBox::Question, windowTitle(),
+		installable ?
+			tr("A new patch is available: Mawarunco %1 (you have %2).\n\nDownload and install it now? Mawarunco "
+			   "closes and starts again. Your settings, BIOS, game and own challenges stay.")
+				.arg(release.tag, QString::fromUtf8(BuildVersion::GitRev)) :
+			tr("A new version is available: Mawarunco %1 (you have %2).\n\nOpen the release page to download it?")
+				.arg(release.tag, QString::fromUtf8(BuildVersion::GitRev)),
+		QMessageBox::Yes | QMessageBox::No, this);
+	box.setDetailedText(release.notes);
+	box.setDefaultButton(QMessageBox::Yes);
+	box.button(QMessageBox::No)->setText(tr("Later"));
+	if (box.exec() != QMessageBox::Yes)
+		return;
+	if (!installable)
 	{
 		// A release without the update archive: the release page has the setup.
 		QDesktopServices::openUrl(QUrl(release.page_url));
 		return;
 	}
-	QMessageBox box(QMessageBox::Question, windowTitle(),
-		tr("Mawarunco %1 is available (you have %2).\n\nDownload and install it now? Mawarunco closes and starts "
-		   "again. Your settings, BIOS, game and own challenges stay.")
-			.arg(release.tag, QString::fromUtf8(BuildVersion::GitRev)),
-		QMessageBox::Yes | QMessageBox::No, this);
-	box.setDetailedText(release.notes);
-	box.setDefaultButton(QMessageBox::Yes);
-	if (box.exec() != QMessageBox::Yes)
-		return;
 	QString error;
 	if (!m_update->install(release, this, &error))
 	{
