@@ -82,13 +82,18 @@ std::string LauncherUpdate::releasesUrl() const
 	return RELEASES_URL;
 }
 
-void LauncherUpdate::check(std::function<void(std::optional<Release>)> done)
+void LauncherUpdate::check(std::function<void(std::optional<Release>)> on_result)
 {
 	if (!m_http)
 	{
-		done(std::nullopt);
+		on_result(std::nullopt);
 		return;
 	}
+	// The answer is handed on only after PollRequests() has returned: the caller may open a dialog, whose event
+	// loop runs the poll timer again, and a nested PollRequests() corrupts the downloader's request list.
+	auto done = [on_result = std::move(on_result), timer = m_poll](std::optional<Release> release) {
+		QTimer::singleShot(0, timer, [on_result, release = std::move(release)]() { on_result(release); });
+	};
 	const bool test_server = releasesUrl() != RELEASES_URL;
 	m_http->CreateRequest(releasesUrl(), [done = std::move(done), test_server](s32 status, const std::string&, HTTPDownloader::Request::Data data) {
 		if (status != HTTPDownloader::HTTP_STATUS_OK)

@@ -36,7 +36,7 @@ public:
 
 	/// Asks GitHub for the latest release. Calls done with it if it is newer than this build and can be
 	/// installed from here, otherwise with nothing (also when GitHub cannot be reached).
-	void check(std::function<void(std::optional<Release>)> done);
+	void check(std::function<void(std::optional<Release>)> on_result);
 
 	/// Downloads and checks the update, then starts the updater. True: the caller closes the program now.
 	bool install(const Release& release, QWidget* parent, QString* error);
