@@ -25,7 +25,8 @@ struct VCRuntimeCheckObject
 
 		const HANDLE heap = GetProcessHeap();
 		DWORD filename_length = MAX_PATH;
-		LPWSTR filename = static_cast<LPWSTR>(HeapAlloc(heap, 0, filename_length));
+		// filename_length counts WCHARs; the heap functions take bytes.
+		LPWSTR filename = static_cast<LPWSTR>(HeapAlloc(heap, 0, filename_length * sizeof(WCHAR)));
 		if (!filename)
 			return;
 
@@ -36,8 +37,12 @@ struct VCRuntimeCheckObject
 			{
 				filename_length *= 2;
 				if (filename_length >= 4 * 1024)
+				{
+					HeapFree(heap, 0, filename);
 					return;
-				LPWSTR new_filename = static_cast<LPWSTR>(HeapReAlloc(heap, 0, filename, filename_length));
+				}
+				LPWSTR new_filename =
+					static_cast<LPWSTR>(HeapReAlloc(heap, 0, filename, filename_length * sizeof(WCHAR)));
 				if (!new_filename)
 				{
 					HeapFree(heap, 0, filename);
