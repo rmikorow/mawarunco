@@ -82,7 +82,7 @@ namespace Challenges
 	{
 		const char* input;
 		u32 id;
-	} s_known_ids[] = {{"5M", 145}, {"5H", 146}, {"2M", 148}, {"2H", 149}, {"236L", 160}, {"236M", 161}};
+	} s_known_ids[] = {{"5B", 145}, {"5C", 146}, {"2B", 148}, {"2C", 149}, {"236A", 160}, {"236B", 161}};
 
 	static std::mutex s_mutex;
 	static bool s_pending_set = false;
@@ -244,34 +244,44 @@ namespace Challenges
 bool Challenges::ParseInput(std::string_view input, Notation* out)
 {
 	Notation n;
-	std::string s = StringUtil::toUpper(StringUtil::StripWhitespace(input));
+	// Extra notation is lower case ("jc"): "jC" is a jump C, not a jump cancel.
+	const std::string_view stripped = StringUtil::StripWhitespace(input);
 	for (const MarkerInfo& m : Markers())
 	{
-		if (s == StringUtil::toUpper(m.input))
+		if (stripped == m.input)
 		{
-			n.marker = s;
+			n.marker = StringUtil::toUpper(stripped);
 			*out = std::move(n);
 			return true;
 		}
 	}
+	std::string s = StringUtil::toUpper(stripped);
 	if (s.starts_with("J.") || s.starts_with("J"))
 	{
 		n.jump = true;
 		s.erase(0, s.starts_with("J.") ? 2 : 1);
 	}
-	// Buttons at the end: one or more of L, M, H pressed together (6LM is a throw), kept in L M H order.
-	while (!s.empty() && (s.back() == 'L' || s.back() == 'M' || s.back() == 'H'))
+	// Buttons at the end: one or more of A, B, C (weak, medium, strong) pressed together (6AB is a throw), kept
+	// in A B C order. Files from before v0.5 used L, M, H: read as A, B, C.
+	while (!s.empty())
 	{
-		if (n.buttons.find(s.back()) != std::string::npos)
+		char b = s.back();
+		if (b == 'L')
+			b = 'A';
+		else if (b == 'M')
+			b = 'B';
+		else if (b == 'H')
+			b = 'C';
+		if (b != 'A' && b != 'B' && b != 'C')
+			break;
+		if (n.buttons.find(b) != std::string::npos)
 			return false;
-		n.buttons.insert(n.buttons.begin(), s.back());
+		n.buttons.insert(n.buttons.begin(), b);
 		s.pop_back();
 	}
 	if (n.buttons.empty())
 		return false;
-	std::sort(n.buttons.begin(), n.buttons.end(), [](char a, char b) {
-		return std::string_view("LMH").find(a) < std::string_view("LMH").find(b);
-	});
+	std::sort(n.buttons.begin(), n.buttons.end());
 	for (const char c : s)
 	{
 		if (c < '1' || c > '9')
@@ -351,7 +361,7 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 				Notation n;
 				if (!ParseInput(step.input, &n))
 				{
-					problem(where, fmt::format("step {}: input '{}' is not numpad notation like 5M, 2H, 236L or j.H "
+					problem(where, fmt::format("step {}: input '{}' is not numpad notation like 5B, 2C, 236A or j.C "
 					                           "(or jc, djc, sj, ff)", step_no, step.input));
 					ok = false;
 					break;
@@ -512,7 +522,7 @@ void Challenges::StartRecording(const std::string& character)
 	Challenge rec;
 	rec.character = character;
 	rec.name = "Recording";
-	rec.steps.push_back(Step{"5M", NEVER_MATCHES});
+	rec.steps.push_back(Step{"5B", NEVER_MATCHES});
 	SetPending(rec);
 	std::unique_lock lock(s_mutex);
 	s_recording = true;
@@ -543,7 +553,7 @@ namespace Challenges
 	static std::string GuessInput(const std::vector<Step>& live)
 	{
 		static constexpr u8 bits[FucButtons::NUM_BUTTONS] = {7, 4, 5, 6, 2, 0, 3, 1}; // square .. R2
-		static constexpr char letters[3] = {'L', 'M', 'H'};
+		static constexpr char letters[3] = {'A', 'B', 'C'};
 		const FucButtons::Layout& layout = FucButtons::GetLocal();
 		u16 masks[3] = {};
 		for (u32 a = 0; a < 3; a++)
@@ -572,7 +582,7 @@ namespace Challenges
 				break;
 		}
 		if (press == UINT64_MAX)
-			return live.empty() ? std::string("5M") : live.back().input;
+			return live.empty() ? std::string("5B") : live.back().input;
 		// Directions only count from the previous attack press on (older ones belong to the previous move).
 		const u64 since = s_rec_used;
 		s_rec_used = press + 1;
@@ -606,7 +616,7 @@ namespace Challenges
 		}
 		const RecFrame& at = s_rec_ring[press % s_rec_ring.size()];
 		const int digit = Numpad(at);
-		// In the air a held direction does not change a normal (j.9L and j.L are the same move).
+		// In the air a held direction does not change a normal (j.9A and j.A are the same move).
 		std::string dirs = !motion.empty() ? motion : (at.air ? std::string() : std::string(1, static_cast<char>('0' + digit)));
 		return fmt::format("{}{}{}", at.air ? "j." : "", dirs, letter);
 	}
@@ -817,7 +827,7 @@ namespace Challenges
 namespace Challenges
 {
 	/// The game clears a combination only if, while the last hit is in the history, the fighter's current move
-	/// (+0x200) is already the last step; for a combo that ends in a middle stage of a special (Saber's 236M
+	/// (+0x200) is already the last step; for a combo that ends in a middle stage of a special (Saber's 236B
 	/// stage 2) that never happens. So Mawarunco clears it as soon as the history holds exactly the steps, the
 	/// way FUN_0037c170 does: success count + 1, condition flag 2, hit count + 1 and done when it reaches the target.
 	static void CheckClear()
@@ -949,9 +959,9 @@ namespace Challenges
 		s_ml_ring[now % s_ml_ring.size()] = rf;
 		const u16 prev = (now > 0) ? s_ml_ring[(now - 1) % s_ml_ring.size()].pressed : rf.pressed;
 
-		// Attack buttons of the local layout (L, M, H).
+		// Attack buttons of the local layout (A, B, C).
 		static constexpr u8 bits[FucButtons::NUM_BUTTONS] = {7, 4, 5, 6, 2, 0, 3, 1}; // square .. R2
-		static constexpr char letters[3] = {'L', 'M', 'H'};
+		static constexpr char letters[3] = {'A', 'B', 'C'};
 		const FucButtons::Layout& layout = FucButtons::GetLocal();
 		std::string pressed_now;
 		for (u32 a = 0; a < 3; a++)
@@ -1697,7 +1707,7 @@ void Challenges::OnInputPolled()
 				Challenge rec;
 				rec.character = s_rec_character;
 				rec.name = "Recording";
-				rec.steps.push_back(Step{"5M", NEVER_MATCHES});
+				rec.steps.push_back(Step{"5B", NEVER_MATCHES});
 				chosen = std::move(rec);
 				s_recording = true;
 				s_rec_live.clear();
@@ -1710,7 +1720,7 @@ void Challenges::OnInputPolled()
 				{
 					// Demo: a step that never matches at the end, so the game cannot count it as cleared.
 					if (CheckedSteps(*chosen) < MAX_STEPS)
-						chosen->steps.push_back(Step{"5M", NEVER_MATCHES});
+						chosen->steps.push_back(Step{"5B", NEVER_MATCHES});
 					s_demo_running = true;
 				}
 			}
@@ -1956,11 +1966,11 @@ namespace Challenges
 				DrawArrow(dl, ImVec2(x + cell * 0.41f, cy), cell * 0.66f, d, Dim(arrow, dim));
 				x += cell * 0.82f + gap;
 			}
-			// Buttons: a coloured disc with L / M / H (weak / medium / strong) each; two discs for a throw (6LM).
+			// Buttons: a coloured disc with A / B / C (weak / medium / strong) each; two discs for a throw (6AB).
 			for (const char b : n.buttons)
 			{
-				const ImU32 disc = (b == 'L') ? IM_COL32(230, 190, 40, 255) :
-				                   (b == 'M') ? IM_COL32(40, 170, 70, 255) : IM_COL32(50, 110, 230, 255);
+				const ImU32 disc = (b == 'A') ? IM_COL32(230, 190, 40, 255) :
+				                   (b == 'B') ? IM_COL32(40, 170, 70, 255) : IM_COL32(50, 110, 230, 255);
 				const ImVec2 c(x + cell * 0.5f, cy);
 				dl->AddCircleFilled(c, cell * 0.5f, Dim(disc, dim));
 				dl->AddCircle(c, cell * 0.5f, Dim(IM_COL32(255, 255, 255, 200), dim), 0, cell * 0.06f);

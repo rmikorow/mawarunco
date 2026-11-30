@@ -57,7 +57,7 @@ QString ChallengeEditor::InputText(const std::string& input)
 		s += QStringLiteral("j.");
 	for (const char d : n.directions)
 		s += QString::fromUtf8(arrows[d - '0']);
-	s += QString::fromStdString(n.buttons); // L / M / H, e.g. "LM" for a throw
+	s += QString::fromStdString(n.buttons); // A / B / C, e.g. "AB" for a throw
 	return s;
 }
 
@@ -121,7 +121,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	left->addWidget(m_palette, 1);
 	QHBoxLayout* manual = new QHBoxLayout();
 	m_manual_input = new QLineEdit(this);
-	m_manual_input->setPlaceholderText(tr("Input, e.g. 236M"));
+	m_manual_input->setPlaceholderText(tr("Input, e.g. 236B"));
 	m_manual_input->setMaxLength(16);
 	manual->addWidget(m_manual_input, 1);
 	m_manual_id = new QSpinBox(this);
@@ -403,7 +403,7 @@ void ChallengeEditor::addManualStep()
 	Challenges::Notation n;
 	if (!Challenges::ParseInput(input, &n))
 	{
-		setStatus(tr("'%1' is not numpad notation like 5M, 2H, 236L or j.H (or jc, djc, sj, ff).").arg(QString::fromStdString(input)), true);
+		setStatus(tr("'%1' is not numpad notation like 5B, 2C, 236A or j.C (or jc, djc, sj, ff).").arg(QString::fromStdString(input)), true);
 		return;
 	}
 	addStep(n.marker.empty() ? static_cast<u32>(m_manual_id->value()) : 0u, input);

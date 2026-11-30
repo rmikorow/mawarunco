@@ -22,7 +22,7 @@ class Error;
 //         description: optional text
 //         difficulty: 1          # optional, 1-5
 //         steps:
-//           - input: 5M          # numpad notation shown on the combo bar
+//           - input: 5B          # numpad notation shown on the combo bar
 //             id: 145            # move ID the game checks (optional for known moves)
 //           - input: jc          # extra notation, shown but not checked: jc (jump cancel), djc (double jump
 //                                # cancel), sj (super jump), ff (fast fall); dimmed when the next hit lands
@@ -48,7 +48,7 @@ namespace Challenges
 
 	struct Step
 	{
-		std::string input; // numpad notation: [j.]<directions><button>, e.g. 5M, 2H, 236L, j.H
+		std::string input; // numpad notation: [j.]<directions><button>, e.g. 5B, 2C, 236A, j.C
 		u32 id = 0;        // move ID
 	};
 
@@ -111,7 +111,7 @@ namespace Challenges
 	{
 		bool jump = false;
 		std::string directions; // numpad digits without 5, e.g. "236" (up to 8: Berserker's 360 is 63214789)
-		std::string buttons;    // 'L', 'M' and/or 'H' pressed together, in that order, e.g. "M" or "LM" (throw)
+		std::string buttons;    // 'A', 'B' and/or 'C' pressed together, in that order, e.g. "B" or "AB" (throw)
 		/// Extra notation instead of a move: "JC" jump cancel, "DJC" double jump cancel, "SJ" super jump, "FF" fast
 		/// fall (holding down in the air). Shown on the bar between the hits; the game cannot check it (no hit, no
 		/// move ID). Written jc, djc, sj, ff.

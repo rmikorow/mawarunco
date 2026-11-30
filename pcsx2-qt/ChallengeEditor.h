@@ -33,7 +33,7 @@ public:
 	/// Starts a new, empty challenge for the character.
 	void newChallenge(const std::string& character);
 
-	/// Notation for display: numpad digits as arrows, then the button (L / M / H).
+	/// Notation for display: numpad digits as arrows, then the button (A / B / C).
 	static QString InputText(const std::string& input);
 
 Q_SIGNALS:
