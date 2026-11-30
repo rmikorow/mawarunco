@@ -34,7 +34,6 @@
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QSysInfo>
-#include <QtCore/QUrlQuery>
 #include <QtCore/QPropertyAnimation>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -56,6 +55,8 @@
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDialogButtonBox>
+#include <QtWidgets/QFormLayout>
+#include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QStackedWidget>
@@ -150,6 +151,12 @@ QPushButton#Update {
 	padding: 3px 10px; font-size: 11px; font-weight: 700; letter-spacing: 1px;
 }
 QPushButton#Update:hover { background: #f0d48c; }
+QDialog#BugReport { background: #1a0c14; }
+QPlainTextEdit {
+	color: #f3e7c4; background: rgba(0, 0, 0, 120); border: 1px solid rgba(200, 162, 74, 90);
+	border-radius: 3px; padding: 4px; font-size: 13px; selection-background-color: #c8102e;
+}
+QPlainTextEdit:focus { border-color: #e0c27a; }
 QLabel#PageTitle { color: #f3e7c4; font-size: 18px; font-weight: 700; letter-spacing: 2px; }
 QLabel#Hint { color: #a99f93; font-size: 12px; }
 QLabel#Status { color: #cfc6b8; font-size: 12px; }
@@ -941,26 +948,59 @@ void RollbackLauncher::onReportBugClicked()
 {
 	static constexpr const char* ISSUE_URL = "https://github.com/rmikorow/mawarunco/issues/new";
 
+	// Option texts must match the dropdowns in .github/ISSUE_TEMPLATE/bug_report.yml (GitHub fills them in by text).
+	static constexpr const char* AREAS[] = {"Online match", "Spectating", "Training", "Challenges",
+		"Start window / lobby", "Installation / update", "Somewhere else"};
+	static constexpr const char* OFTEN[] = {"Every time", "Sometimes", "Once so far"};
+
 	QDialog dialog(this);
+	dialog.setObjectName(QStringLiteral("BugReport"));
 	dialog.setWindowTitle(tr("Report a bug"));
+	dialog.setMinimumWidth(560);
 	QVBoxLayout* l = new QVBoxLayout(&dialog);
+	l->setSpacing(10);
 	QLabel* text = new QLabel(
 		tr("Mawarunco packs your recent logs, settings and system information into a zip file. IP addresses, your "
 		   "Windows user name, the computer name and the last host address are removed first.\n\n"
-		   "Then the bug report form opens on GitHub (a free GitHub account is needed). Describe what happened and "
-		   "drag the zip file into the form."),
+		   "Then the bug report form opens on GitHub with your text filled in (a free GitHub account is needed). "
+		   "Drag the zip file into the form and submit it."),
 		&dialog);
 	text->setWordWrap(true);
-	text->setMinimumWidth(460);
 	l->addWidget(text);
+	QFormLayout* form = new QFormLayout();
+	form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
 	QLineEdit* title = new QLineEdit(&dialog);
-	title->setPlaceholderText(tr("Short title, e.g. \"Desync after a super move\" (optional)"));
-	l->addWidget(title);
+	title->setMaxLength(120);
+	title->setPlaceholderText(tr("e.g. Desync after a super move"));
+	form->addRow(tr("Title"), title);
+	QComboBox* area = new QComboBox(&dialog);
+	for (const char* a : AREAS)
+		area->addItem(QString::fromUtf8(a));
+	form->addRow(tr("Where?"), area);
+	QPlainTextEdit* what = new QPlainTextEdit(&dialog);
+	what->setPlaceholderText(tr("What did you expect, and what happened instead? Online: your opponent's version, "
+								"delay and rollback."));
+	what->setMinimumHeight(90);
+	form->addRow(tr("What happened?"), what);
+	QPlainTextEdit* steps = new QPlainTextEdit(&dialog);
+	steps->setPlaceholderText(tr("1. Host a room with delay 2\n2. Pick Saber vs. Archer\n3. ..."));
+	steps->setMinimumHeight(70);
+	form->addRow(tr("Steps"), steps);
+	QComboBox* often = new QComboBox(&dialog);
+	for (const char* o : OFTEN)
+		often->addItem(QString::fromUtf8(o));
+	often->setCurrentIndex(1);
+	form->addRow(tr("How often?"), often);
+	l->addLayout(form);
 	QCheckBox* dump = new QCheckBox(tr("Include the newest crash dump, if Mawarunco crashed (program memory)"), &dialog);
 	dump->setChecked(true);
 	l->addWidget(dump);
 	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-	buttons->addButton(tr("Create report"), QDialogButtonBox::AcceptRole)->setDefault(true);
+	QPushButton* create = buttons->addButton(tr("Create report"), QDialogButtonBox::AcceptRole);
+	create->setDefault(true);
+	create->setEnabled(false);
+	connect(what, &QPlainTextEdit::textChanged, &dialog,
+		[what, create]() { create->setEnabled(!what->toPlainText().trimmed().isEmpty()); });
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	l->addWidget(buttons);
@@ -997,19 +1037,32 @@ void RollbackLauncher::onReportBugClicked()
 	QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EmuFolders::Logs)));
 #endif
 
-	// The form, with the version filled in.
-	QUrl url{QString::fromUtf8(ISSUE_URL)};
-	QUrlQuery query;
-	query.addQueryItem(QStringLiteral("template"), QStringLiteral("bug_report.yml"));
+	// The form with everything filled in (GitHub takes the form's field ids as URL parameters). Only the zip has to
+	// be dragged in by hand: a web page cannot pick up a file by itself. Long texts are cut, the URL must stay short.
+	const QString zip_name = QString::fromStdString(std::string(Path::GetFileName(report->zip_path)));
 	const QString t = title->text().trimmed();
-	query.addQueryItem(QStringLiteral("title"), t.isEmpty() ? QStringLiteral("[Bug] ") : QStringLiteral("[Bug] %1").arg(t));
-	query.addQueryItem(QStringLiteral("version"), QString::fromUtf8(BuildVersion::GitRev));
-	url.setQuery(query);
-	QDesktopServices::openUrl(url);
+	const std::pair<const char*, QString> fields[] = {
+		{"template", QStringLiteral("bug_report.yml")},
+		{"title", t.isEmpty() ? QStringLiteral("[Bug] ") : QStringLiteral("[Bug] %1").arg(t)},
+		{"version", QString::fromUtf8(BuildVersion::GitRev)},
+		{"area", area->currentText()},
+		{"what", what->toPlainText().trimmed().left(2500)},
+		{"steps", steps->toPlainText().trimmed().left(1500)},
+		{"often", often->currentText()},
+		{"logs", QStringLiteral("%1:\n").arg(zip_name)},
+	};
+	QByteArray query;
+	for (const auto& [key, value] : fields)
+	{
+		if (value.isEmpty())
+			continue;
+		query += (query.isEmpty() ? "?" : "&") + QByteArray(key) + '=' + QUrl::toPercentEncoding(value);
+	}
+	QDesktopServices::openUrl(QUrl::fromEncoded(QByteArray(ISSUE_URL) + query));
 
 	QMessageBox::information(this, windowTitle(),
-		tr("The report is ready:\n%1\n\nThe bug report form has opened in your browser. Drag the zip file into the "
-		   "\"Logs\" field and describe what happened.").arg(zip));
+		tr("The report is ready:\n%1\n\nThe bug report form has opened in your browser with your text filled in. "
+		   "Drag the zip file into the \"Logs\" field and click \"Create\".").arg(zip));
 }
 
 void RollbackLauncher::reloadChallenges()
