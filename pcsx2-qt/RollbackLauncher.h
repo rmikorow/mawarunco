@@ -101,6 +101,7 @@ private:
 	/// Update from the start window: ask GitHub for a newer release, then download and install it.
 	void checkForUpdate();
 	void onUpdateClicked();
+	void onReportBugClicked();
 	/// Starts or stops the room list refresh (only while the rooms tab is shown).
 	void updateRoomRefresh();
 	/// PLAY / SPECTATE follow the selected entry of the room list.

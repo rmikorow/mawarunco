@@ -71,6 +71,19 @@ only that BIOS and connections between different BIOS versions are refused.
 Windows SmartScreen may warn because the files are not signed ("More info" →
 "Run anyway"). Each release lists SHA-256 checksums for every file.
 
+### Reporting bugs
+
+Click **Report a bug** at the bottom of the start window. It packs your recent
+logs, settings and system information into
+`logs/Mawarunco-bugreport-<date>-<time>.zip` and opens the
+[bug report form](https://github.com/rmikorow/mawarunco/issues/new?template=bug_report.yml)
+(a free GitHub account is needed). Describe what happened and drag the zip into
+the form. Before packing, IP addresses (replaced by `<ip1>`, `<ip2>`, ...), your
+Windows user folder, user and computer name, the last host address and secrets
+in the settings are removed; the newest crash dump (program memory at a crash)
+is included only if you leave its box ticked. Code:
+[`pcsx2/Rollback/BugReport.cpp`](pcsx2/Rollback/BugReport.cpp).
+
 ## Security and transparency
 
 This repository is public so that anyone can check what the program does.
@@ -141,7 +154,8 @@ This repository is public so that anyone can check what the program does.
 - **Files:** besides PCSX2's usual folders (settings, logs, memory cards),
   the program writes only diagnostic dumps and a performance report per
   session (`logs/perf-*.txt`: PC, timings, memory; no addresses, paths or
-  names) into its own `logs` folder.
+  names) into its own `logs` folder. **Report a bug** writes its zip there
+  too; nothing is uploaded, you attach it yourself.
   The start window copies the BIOS you choose into the `bios` folder.
 - **Game memory changes:**
   - The boot shortcut and the game features write a few values into

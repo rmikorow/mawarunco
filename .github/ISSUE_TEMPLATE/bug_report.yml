@@ -1,0 +1,72 @@
+# Form syntax: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-githubs-form-schema
+# Mawarunco's start window opens this form (?template=bug_report.yml&version=...) after packing the logs.
+name: Bug report
+description: Something in Mawarunco does not work (crash, desync, freeze, wrong picture, start window, update ...)
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! The quickest way: click **Report a bug** at the bottom of Mawarunco's start window. It packs your logs into a zip (IP addresses and your user name removed) and opens this form.
+
+        This is an unofficial fork. Please do **not** report Mawarunco problems to the PCSX2 team. Never upload a BIOS, a game image or links to them.
+
+  - type: input
+    id: version
+    attributes:
+      label: Mawarunco version
+      description: Shown at the top right of the start window, e.g. v0.5.1.
+      placeholder: v0.5.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Online match
+        - Spectating
+        - Training
+        - Challenges
+        - Start window / lobby
+        - Installation / update
+        - Somewhere else
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead? For online problems also say your opponent's version and the delay/rollback setting.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      description: The steps that lead to the problem, as far as you know them.
+      placeholder: |
+        1. Host a room with delay 2
+        2. Pick Saber vs. Archer
+        3. ...
+
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often?
+      options:
+        - Every time
+        - Sometimes
+        - Once so far
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Drag the **Mawarunco-bugreport-....zip** from the logs folder in here (start window, **Report a bug**). Screenshots or a short video help too.
+    validations:
+      required: true

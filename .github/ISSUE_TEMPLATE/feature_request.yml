@@ -1,0 +1,17 @@
+name: Idea / wish
+description: Suggest a new feature or an improvement for Mawarunco
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Describe the feature and how it should work.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: Which problem does it solve, or what would it make better?

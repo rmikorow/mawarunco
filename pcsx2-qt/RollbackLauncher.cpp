@@ -11,6 +11,7 @@
 #include "pcsx2/Config.h"
 #include "pcsx2/Host.h"
 #include "pcsx2/Rollback/BootShortcut.h"
+#include "pcsx2/Rollback/BugReport.h"
 #include "pcsx2/Rollback/FucButtons.h"
 #include "pcsx2/Rollback/FucNames.h"
 #include "pcsx2/Rollback/Netplay.h"
@@ -31,6 +32,9 @@
 #include "fmt/format.h"
 
 #include <QtCore/QPointer>
+#include <QtCore/QProcess>
+#include <QtCore/QSysInfo>
+#include <QtCore/QUrlQuery>
 #include <QtCore/QPropertyAnimation>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -50,6 +54,8 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QStackedWidget>
@@ -840,6 +846,14 @@ RollbackLauncher::RollbackLauncher()
 		QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EmuFolders::Logs)));
 	});
 	footer->addWidget(logs_button);
+	// Bug reports go to the issue tracker on GitHub, with the logs packed into one zip.
+	QPushButton* report_button = new QPushButton(tr("Report a bug"), this);
+	report_button->setObjectName(QStringLiteral("Tab"));
+	report_button->setCursor(Qt::PointingHandCursor);
+	report_button->setToolTip(tr("Packs your recent logs into a zip (IP addresses and your user name removed) and opens "
+								 "a bug report on GitHub."));
+	connect(report_button, &QPushButton::clicked, this, &RollbackLauncher::onReportBugClicked);
+	footer->addWidget(report_button);
 	root->addLayout(footer);
 
 	connect(m_host_button, &QPushButton::clicked, this, &RollbackLauncher::onHostClicked);
@@ -921,6 +935,81 @@ void RollbackLauncher::onUpdateClicked()
 	}
 	// The updater waits for this process to end.
 	close();
+}
+
+void RollbackLauncher::onReportBugClicked()
+{
+	static constexpr const char* ISSUE_URL = "https://github.com/rmikorow/mawarunco/issues/new";
+
+	QDialog dialog(this);
+	dialog.setWindowTitle(tr("Report a bug"));
+	QVBoxLayout* l = new QVBoxLayout(&dialog);
+	QLabel* text = new QLabel(
+		tr("Mawarunco packs your recent logs, settings and system information into a zip file. IP addresses, your "
+		   "Windows user name, the computer name and the last host address are removed first.\n\n"
+		   "Then the bug report form opens on GitHub (a free GitHub account is needed). Describe what happened and "
+		   "drag the zip file into the form."),
+		&dialog);
+	text->setWordWrap(true);
+	text->setMinimumWidth(460);
+	l->addWidget(text);
+	QLineEdit* title = new QLineEdit(&dialog);
+	title->setPlaceholderText(tr("Short title, e.g. \"Desync after a super move\" (optional)"));
+	l->addWidget(title);
+	QCheckBox* dump = new QCheckBox(tr("Include the newest crash dump, if Mawarunco crashed (program memory)"), &dialog);
+	dump->setChecked(true);
+	l->addWidget(dump);
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+	buttons->addButton(tr("Create report"), QDialogButtonBox::AcceptRole)->setDefault(true);
+	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	l->addWidget(buttons);
+	if (dialog.exec() != QDialog::Accepted)
+		return;
+
+	BugReport::Options options;
+	const QScreen* screen = this->screen();
+	options.system_info = QStringLiteral("OS: %1 (%2)\nCPU architecture: %3\nQt: %4\nScreen: %5x%6 @ %7 Hz")
+							  .arg(QSysInfo::prettyProductName(), QSysInfo::kernelVersion(),
+								  QSysInfo::currentCpuArchitecture(), QString::fromUtf8(qVersion()))
+							  .arg(screen ? screen->size().width() : 0)
+							  .arg(screen ? screen->size().height() : 0)
+							  .arg(screen ? qRound(screen->refreshRate()) : 0)
+							  .toStdString();
+	options.include_crash_dump = dump->isChecked();
+	Error error;
+	const std::optional<BugReport::Result> report = BugReport::Create(options, &error);
+	if (!report)
+	{
+		QMessageBox::warning(this, windowTitle(),
+			tr("The report could not be created: %1").arg(QString::fromStdString(error.GetDescription())));
+		return;
+	}
+	const QString zip = QDir::toNativeSeparators(QString::fromStdString(report->zip_path));
+
+	// The zip, selected in Explorer, ready to be dragged into the form.
+#ifdef _WIN32
+	QProcess explorer;
+	explorer.setProgram(QStringLiteral("explorer.exe"));
+	explorer.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(zip)); // explorer wants the quotes after the comma
+	explorer.startDetached();
+#else
+	QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EmuFolders::Logs)));
+#endif
+
+	// The form, with the version filled in.
+	QUrl url{QString::fromUtf8(ISSUE_URL)};
+	QUrlQuery query;
+	query.addQueryItem(QStringLiteral("template"), QStringLiteral("bug_report.yml"));
+	const QString t = title->text().trimmed();
+	query.addQueryItem(QStringLiteral("title"), t.isEmpty() ? QStringLiteral("[Bug] ") : QStringLiteral("[Bug] %1").arg(t));
+	query.addQueryItem(QStringLiteral("version"), QString::fromUtf8(BuildVersion::GitRev));
+	url.setQuery(query);
+	QDesktopServices::openUrl(url);
+
+	QMessageBox::information(this, windowTitle(),
+		tr("The report is ready:\n%1\n\nThe bug report form has opened in your browser. Drag the zip file into the "
+		   "\"Logs\" field and describe what happened.").arg(zip));
 }
 
 void RollbackLauncher::reloadChallenges()
