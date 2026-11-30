@@ -45,6 +45,8 @@ public:
 		QString host;
 		QString guest;
 		QString country;
+		int delay = -1;    // -1 = not sent (lobby before v0.5)
+		int rollback = -1;
 		bool locked = false;
 		int spectators = 0;
 		int age_seconds = 0;

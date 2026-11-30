@@ -314,7 +314,7 @@ switch ($action) {
             ];
         }
         // Running matches of this build, to watch.
-        $playing = $pdo->prepare('SELECT id, host_name, guest_name, country, code_hash, spectators, created FROM mwr_rooms
+        $playing = $pdo->prepare('SELECT id, host_name, guest_name, country, delay_frames, rollback_frames, code_hash, spectators, created FROM mwr_rooms
             WHERE ver = ? AND status = ? ORDER BY created DESC LIMIT ' . MAX_ROOMS);
         $playing->execute([$ver, 'playing']);
         $watch = [];
@@ -324,6 +324,8 @@ switch ($action) {
                 'host' => $room['host_name'],
                 'guest' => $room['guest_name'] ?? '',
                 'country' => $room['country'],
+                'delay' => (int) $room['delay_frames'],
+                'rollback' => (int) $room['rollback_frames'],
                 'locked' => $room['code_hash'] !== null,
                 'spectators' => (int) $room['spectators'],
                 'age' => $now - (int) $room['created'],

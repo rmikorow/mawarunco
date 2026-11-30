@@ -87,6 +87,8 @@ private:
 	void closeOwnRoom();
 	/// Starts or stops the room list refresh (only while the rooms tab is shown).
 	void updateRoomRefresh();
+	/// PLAY / SPECTATE follow the selected entry of the room list.
+	void updateListButtons();
 	int selectedDelay() const;
 	int selectedRollback() const;
 	/// Takes over the BIOS and disc image chosen in the installer (inis\launcher-setup.txt).
@@ -106,8 +108,8 @@ private:
 	QLabel* m_bios_status = nullptr;
 	QLabel* m_game_status = nullptr;
 	QStackedWidget* m_pages = nullptr;
-	QButtonGroup* m_delay_group = nullptr; // id = delay in frames
-	QButtonGroup* m_rollback_group = nullptr; // id = rollback depth in frames
+	QComboBox* m_delay_box = nullptr;    // data = delay in frames (the host decides)
+	QComboBox* m_rollback_box = nullptr; // data = rollback depth in frames (the host decides)
 	QLineEdit* m_host_address = nullptr;
 	QLineEdit* m_player_name = nullptr;
 	QComboBox* m_country = nullptr; // shown with an own room; data = ISO code, empty = not shown
@@ -124,13 +126,12 @@ private:
 	QWidget* m_online_page = nullptr;
 	QLabel* m_online_count = nullptr; // players online, from the lobby
 	QCheckBox* m_show_ping = nullptr;
-	QTreeWidget* m_room_list = nullptr;
+	QTreeWidget* m_room_list = nullptr; // open rooms and running matches
 	QLabel* m_rooms_status = nullptr;
 	QLineEdit* m_room_code = nullptr;
 	QPushButton* m_create_room_button = nullptr;
-	QPushButton* m_join_room_button = nullptr;
-	QTreeWidget* m_match_list = nullptr;          // running matches (to watch)
-	QPushButton* m_watch_button = nullptr;        // watch the selected match
+	QPushButton* m_join_room_button = nullptr;    // PLAY: join the selected open room
+	QPushButton* m_watch_button = nullptr;        // SPECTATE: watch the selected running match
 	QPushButton* m_watch_direct_button = nullptr; // watch the match of the typed-in host address
 	LobbyClient* m_lobby = nullptr;
 	QTimer* m_room_refresh = nullptr;   // room list, every few seconds while shown

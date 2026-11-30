@@ -227,6 +227,8 @@ void LobbyClient::listRooms(std::function<void(Result<RoomList>)> done)
 			if (const QString country = r.value(QStringLiteral("country")).toString(); IsCountry(country))
 				match.country = country;
 			match.spectators = IntIn(r.value(QStringLiteral("spectators")), 0, 4).value_or(0);
+			match.delay = IntIn(r.value(QStringLiteral("delay")), 0, 8).value_or(-1);
+			match.rollback = IntIn(r.value(QStringLiteral("rollback")), 1, 8).value_or(-1);
 			match.age_seconds = IntIn(r.value(QStringLiteral("age")), 0, 1 << 30).value_or(0);
 			list.matches.push_back(std::move(match));
 			if (list.matches.size() >= 200)
