@@ -156,8 +156,8 @@ This repository is public so that anyone can check what the program does.
     launcher only uses names, numbers and one IPv4 address from it.
   - Code: [`pcsx2-qt/LobbyClient.cpp`](pcsx2-qt/LobbyClient.cpp) (client),
     [`tools/rollback/lobby/api.php`](tools/rollback/lobby/api.php) (server).
-- **Nothing is downloaded or started:** no other programs, no registry
-  changes, no autostart. The PCSX2 auto updater is off
+- **Nothing else is downloaded or started:** apart from an update you confirm,
+  no other programs, no registry changes, no autostart. The PCSX2 auto updater is off
   ([`pcsx2-qt/AutoUpdaterDialog.cpp`](pcsx2-qt/AutoUpdaterDialog.cpp)).
   PINE, PCSX2's local memory-access interface, is off in the player
   package.
