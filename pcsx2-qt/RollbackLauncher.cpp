@@ -355,7 +355,7 @@ RollbackLauncher::RollbackLauncher()
 
 	// ---- Page: online ------------------------------------------------------------------------------------
 	// Top: name and country. Middle: one list of open rooms (to play) and running matches (to spectate);
-	// double-click plays or spectates. Below: PLAY / SPECTATE for the selected entry and HOST for an own room
+	// double-click plays or spectates. Below: JOIN / SPECTATE for the selected entry and HOST for an own room
 	// with the host's delay and rollback. Bottom: the direct connection by IP address.
 	QVBoxLayout* online = nullptr;
 	QFrame* online_page = make_page(tr("ONLINE  -  VS. 2P"), QString(), &online);
@@ -464,7 +464,7 @@ RollbackLauncher::RollbackLauncher()
 	// ---- Play, spectate, host ----
 	QHBoxLayout* actions = new QHBoxLayout();
 	actions->setSpacing(10);
-	m_join_room_button = make_action(tr("PLAY"));
+	m_join_room_button = make_action(tr("JOIN"));
 	m_join_room_button->setToolTip(tr("Join the selected room as player 2.\nBoth players boot their own copy of the game to "
 									  "the character select, all characters unlocked, each with their own button config."));
 	m_join_room_button->setEnabled(false);
@@ -534,7 +534,7 @@ RollbackLauncher::RollbackLauncher()
 	m_host_address->setToolTip(tr("The host tells you their public IP address and forwards UDP port %1 in their router.").arg(port));
 	m_host_address->setText(QString::fromStdString(Host::GetBaseStringSettingValue(SECTION, "HostAddress", "")));
 	join_row->addWidget(m_host_address, 1);
-	m_join_button = make_action(tr("JOIN"));
+	m_join_button = make_action(tr("JOIN IP"));
 	m_join_button->setToolTip(tr("Connect to this host as player 2"));
 	join_row->addWidget(m_join_button);
 	m_watch_direct_button = make_action(tr("WATCH"));
@@ -879,7 +879,12 @@ RollbackLauncher::RollbackLauncher()
 
 	connect(m_host_button, &QPushButton::clicked, this, &RollbackLauncher::onHostClicked);
 	connect(m_join_button, &QPushButton::clicked, this, &RollbackLauncher::onJoinClicked);
-	connect(m_host_address, &QLineEdit::returnPressed, this, &RollbackLauncher::onJoinClicked);
+	connect(m_host_address, &QLineEdit::returnPressed, this, [this]() {
+		if (m_join_button->isEnabled())
+			onJoinClicked();
+	});
+	connect(m_host_address, &QLineEdit::textChanged, this, &RollbackLauncher::updateDirectButtons);
+	updateDirectButtons();
 	connect(m_practice_button, &QPushButton::clicked, this, &RollbackLauncher::onPracticeClicked);
 	connect(key_button, &QPushButton::clicked, this, &RollbackLauncher::onKeyConfigClicked);
 	connect(reset_buttons, &QPushButton::clicked, this, [this]() {
@@ -1683,8 +1688,9 @@ void RollbackLauncher::showAgain()
 	// The game has ended (or did not start): an own room is no longer open.
 	closeOwnRoom();
 	refreshStatus();
-	for (QPushButton* b : {m_host_button, m_join_button, m_watch_direct_button, m_practice_button, m_create_room_button})
+	for (QPushButton* b : {m_host_button, m_practice_button, m_create_room_button})
 		b->setEnabled(true);
+	updateDirectButtons();
 	onChallengeSelected();
 	updateListButtons();
 	show();
@@ -1716,12 +1722,20 @@ void RollbackLauncher::updateRoomRefresh()
 
 void RollbackLauncher::updateListButtons()
 {
-	// PLAY for an open room, SPECTATE for a running match; neither while a game starts or an own room is open.
+	// JOIN for an open room, SPECTATE for a running match; neither while a game starts or an own room is open.
 	const QList<QTreeWidgetItem*> selection = m_room_list->selectedItems();
 	const bool idle = m_create_room_button->isEnabled();
 	const bool match = !selection.isEmpty() && selection.first()->data(0, ROLE_IS_MATCH).toBool();
 	m_join_room_button->setEnabled(idle && !selection.isEmpty() && !match);
 	m_watch_button->setEnabled(idle && match);
+}
+
+void RollbackLauncher::updateDirectButtons()
+{
+	// JOIN IP / WATCH need an address; HOST does not. None while a game starts (HOST is off then too).
+	const bool has_address = !m_host_address->text().trimmed().isEmpty();
+	m_join_button->setEnabled(m_host_button->isEnabled() && has_address);
+	m_watch_direct_button->setEnabled(m_host_button->isEnabled() && has_address);
 }
 
 void RollbackLauncher::refreshRooms()
@@ -1975,7 +1989,7 @@ void RollbackLauncher::onJoinRoomClicked()
 			refreshRooms();
 			return;
 		}
-		// Same as JOIN in the direct tab, with the address from the lobby (not shown, not stored).
+		// Same as JOIN IP in the direct connect row, with the address from the lobby (not shown, not stored).
 		const LobbyClient::JoinInfo& info = *result.value;
 		const std::string port_option = (local_port > 0) ? fmt::format(",port={}", local_port) : std::string();
 		if (!boot(fmt::format("join={}:{}{},delay={},rollback={},boot", info.address, info.port, port_option, info.delay,

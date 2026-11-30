@@ -51,12 +51,12 @@ SCPH-10000) and your own copy of the game.
    buttons; under *Online*, enter your name.
 3. Play, under *Online*:
    - **Rooms:** the list shows open rooms and running matches. Pick an open
-     room and click *PLAY* (or double-click it). To open your own room, pick
+     room and click *JOIN* (or double-click it). To open your own room, pick
      delay and rollback next to *HOST* (optionally a code) and click *HOST*.
    - **Watch:** pick a running match and click *SPECTATE* (or double-click it).
    - **Direct connect (IP):** the host clicks *HOST* there and tells the other
      player their public IP address; the other player enters it and clicks
-     *JOIN* (or *WATCH* to spectate).
+     *JOIN IP* (or *WATCH* to spectate).
    - Rooms usually need no port forwarding: the lobby tells the host where
      the other player and spectators come from, and the host's game opens
      the way through the router (UDP hole punching). If a connection still

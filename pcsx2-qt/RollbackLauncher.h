@@ -104,8 +104,10 @@ private:
 	void onReportBugClicked();
 	/// Starts or stops the room list refresh (only while the rooms tab is shown).
 	void updateRoomRefresh();
-	/// PLAY / SPECTATE follow the selected entry of the room list.
+	/// JOIN / SPECTATE follow the selected entry of the room list.
 	void updateListButtons();
+	/// JOIN IP / WATCH are only enabled with an address in the IP field.
+	void updateDirectButtons();
 	int selectedDelay() const;
 	int selectedRollback() const;
 	/// Takes over the BIOS and disc image chosen in the installer (inis\launcher-setup.txt).

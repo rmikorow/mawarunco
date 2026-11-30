@@ -66,7 +66,7 @@ Run "Mawarunco.exe". The start window opens:
     Windows region; "(not shown)" hides it).
     The list in the middle: open rooms (players 1 / 2) and running matches
     (players 2 / 2, with their spectators); a lock marks a private room.
-    Pick an open room and click "PLAY", or a running match and click
+    Pick an open room and click "JOIN", or a running match and click
     "SPECTATE" - or just double-click it.
     "HOST" opens your own room with the delay and rollback next to it (and
     a room code if you enter one: only players who know it can join), then
@@ -76,7 +76,7 @@ Run "Mawarunco.exe". The start window opens:
     listed again.
     DIRECT CONNECT (IP): the host clicks "HOST" in that row and tells the
     other player their public IP address (e.g. from whatismyipaddress.com);
-    the other player enters it and clicks "JOIN" (or "WATCH" to spectate).
+    the other player enters it and clicks "JOIN IP" (or "WATCH" to spectate).
     "Show the ping in the game": the ping to the other player, top left,
     updated every 2 seconds.
 
