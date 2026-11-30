@@ -839,9 +839,12 @@ RollbackLauncher::RollbackLauncher()
 	footer->addStretch(1);
 	connect(bios_browse, &QPushButton::clicked, this, &RollbackLauncher::onBrowseBios);
 	connect(game_browse, &QPushButton::clicked, this, &RollbackLauncher::onBrowseGame);
-	QLabel* footer_hint = new QLabel(tr("Fullscreen: Alt+Enter   -   End a game: close the game window"), this);
+	QLabel* footer_hint = new QLabel(tr("Fullscreen: Alt+Enter\nEnd a game: close the game window"), this);
 	footer_hint->setObjectName(QStringLiteral("Hint"));
 	footer->addWidget(footer_hint);
+	// The three help buttons as one tight group, so the hint keeps its room.
+	QHBoxLayout* help_buttons = new QHBoxLayout();
+	help_buttons->setSpacing(8);
 	// Problems: players send the newest performance report (no addresses, paths or names in it) and, for
 	// desyncs, emulog.txt.
 	QPushButton* logs_button = new QPushButton(tr("Logs"), this);
@@ -852,7 +855,17 @@ RollbackLauncher::RollbackLauncher()
 	connect(logs_button, &QPushButton::clicked, this, []() {
 		QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EmuFolders::Logs)));
 	});
-	footer->addWidget(logs_button);
+	help_buttons->addWidget(logs_button);
+	// Known problems and the optional GitHub path for reports (needs a GitHub account; the zip works without).
+	QPushButton* issues_button = new QPushButton(tr("Issues"), this);
+	issues_button->setObjectName(QStringLiteral("Tab"));
+	issues_button->setCursor(Qt::PointingHandCursor);
+	issues_button->setToolTip(tr("Opens the list of known problems on GitHub in your browser.\n"
+								 "With a GitHub account you can attach your bug report zip there."));
+	connect(issues_button, &QPushButton::clicked, this, []() {
+		QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/rmikorow/mawarunco/issues")));
+	});
+	help_buttons->addWidget(issues_button);
 	// Bug reports: the description and the cleaned logs in one zip, which the player hands on (nothing is sent).
 	QPushButton* report_button = new QPushButton(tr("Report a bug"), this);
 	report_button->setObjectName(QStringLiteral("Tab"));
@@ -860,7 +873,8 @@ RollbackLauncher::RollbackLauncher()
 	report_button->setToolTip(tr("Packs your description and recent logs into one zip (IP addresses and your user name "
 								 "removed) for the developer. Nothing is sent."));
 	connect(report_button, &QPushButton::clicked, this, &RollbackLauncher::onReportBugClicked);
-	footer->addWidget(report_button);
+	help_buttons->addWidget(report_button);
+	footer->addLayout(help_buttons);
 	root->addLayout(footer);
 
 	connect(m_host_button, &QPushButton::clicked, this, &RollbackLauncher::onHostClicked);
