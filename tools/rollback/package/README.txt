@@ -76,7 +76,7 @@ Run "Mawarunco.exe". The start window opens:
     listed again.
     DIRECT CONNECT (IP): the host clicks "HOST" in that row and tells the
     other player their public IP address (e.g. from whatismyipaddress.com);
-    the other player enters it and clicks "JOIN IP" (or "WATCH" to spectate).
+    the other player enters it and clicks "JOIN IP" (or "SPECTATE" to watch).
     "Show the ping in the game": the ping to the other player, top left,
     updated every 2 seconds.
 

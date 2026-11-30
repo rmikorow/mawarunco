@@ -56,7 +56,7 @@ SCPH-10000) and your own copy of the game.
    - **Watch:** pick a running match and click *SPECTATE* (or double-click it).
    - **Direct connect (IP):** the host clicks *HOST* there and tells the other
      player their public IP address; the other player enters it and clicks
-     *JOIN IP* (or *WATCH* to spectate).
+     *JOIN IP* (or *SPECTATE* to watch).
    - Rooms usually need no port forwarding: the lobby tells the host where
      the other player and spectators come from, and the host's game opens
      the way through the router (UDP hole punching). If a connection still

@@ -106,7 +106,7 @@ private:
 	void updateRoomRefresh();
 	/// JOIN / SPECTATE follow the selected entry of the room list.
 	void updateListButtons();
-	/// JOIN IP / WATCH are only enabled with an address in the IP field.
+	/// JOIN IP / SPECTATE (direct) are only enabled with an address in the IP field.
 	void updateDirectButtons();
 	int selectedDelay() const;
 	int selectedRollback() const;

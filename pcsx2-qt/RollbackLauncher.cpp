@@ -537,7 +537,7 @@ RollbackLauncher::RollbackLauncher()
 	m_join_button = make_action(tr("JOIN IP"));
 	m_join_button->setToolTip(tr("Connect to this host as player 2"));
 	join_row->addWidget(m_join_button);
-	m_watch_direct_button = make_action(tr("WATCH"));
+	m_watch_direct_button = make_action(tr("SPECTATE"));
 	m_watch_direct_button->setToolTip(tr("Watch the match of this host as a spectator (up to 4)."));
 	join_row->addWidget(m_watch_direct_button);
 	m_host_button = make_action(tr("HOST"));
@@ -1732,7 +1732,7 @@ void RollbackLauncher::updateListButtons()
 
 void RollbackLauncher::updateDirectButtons()
 {
-	// JOIN IP / WATCH need an address; HOST does not. None while a game starts (HOST is off then too).
+	// JOIN IP / SPECTATE need an address; HOST does not. None while a game starts (HOST is off then too).
 	const bool has_address = !m_host_address->text().trimmed().isEmpty();
 	m_join_button->setEnabled(m_host_button->isEnabled() && has_address);
 	m_watch_direct_button->setEnabled(m_host_button->isEnabled() && has_address);
