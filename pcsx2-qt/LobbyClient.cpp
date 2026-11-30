@@ -115,14 +115,20 @@ void LobbyClient::ensurePolling()
 		m_poll->start();
 }
 
-static void HandleResponse(s32 status, const HTTPDownloader::Request::Data& data, const std::function<void(int, const QByteArray&, const QString&)>& reply)
+static void HandleResponse(QObject* context, s32 status, const HTTPDownloader::Request::Data& data,
+	const std::function<void(int, const QByteArray&, const QString&)>& reply)
 {
+	QByteArray body;
+	QString error;
 	if (status == HTTPDownloader::HTTP_STATUS_TIMEOUT)
-		reply(status, {}, Tr("The lobby does not answer (timeout)."));
+		error = Tr("The lobby does not answer (timeout).");
 	else if (status < 0)
-		reply(status, {}, Tr("The lobby is not reachable. Check your internet connection."));
+		error = Tr("The lobby is not reachable. Check your internet connection.");
 	else
-		reply(status, QByteArray(reinterpret_cast<const char*>(data.data()), static_cast<qsizetype>(std::min<size_t>(data.size(), 256 * 1024))), QString());
+		body = QByteArray(reinterpret_cast<const char*>(data.data()), static_cast<qsizetype>(std::min<size_t>(data.size(), 256 * 1024)));
+	// Handed on after PollRequests() has returned: replies may open a message box, whose event loop runs the poll
+	// timer again, and a nested PollRequests() corrupts the downloader's request list.
+	QTimer::singleShot(0, context, [reply, status, body = std::move(body), error = std::move(error)]() { reply(status, body, error); });
 }
 
 void LobbyClient::get(const std::string& query, Reply reply)
@@ -133,7 +139,7 @@ void LobbyClient::get(const std::string& query, Reply reply)
 		return;
 	}
 	m_http->CreateRequest(GetUrl() + "?" + query,
-		[reply](s32 status, const std::string&, HTTPDownloader::Request::Data data) { HandleResponse(status, data, reply); });
+		[this, reply](s32 status, const std::string&, HTTPDownloader::Request::Data data) { HandleResponse(this, status, data, reply); });
 	ensurePolling();
 }
 
@@ -145,7 +151,7 @@ void LobbyClient::post(const std::string& form, Reply reply)
 		return;
 	}
 	m_http->CreatePostRequest(GetUrl(), form,
-		[reply](s32 status, const std::string&, HTTPDownloader::Request::Data data) { HandleResponse(status, data, reply); });
+		[this, reply](s32 status, const std::string&, HTTPDownloader::Request::Data data) { HandleResponse(this, status, data, reply); });
 	ensurePolling();
 }
 
