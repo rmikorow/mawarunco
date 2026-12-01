@@ -66,9 +66,16 @@ const LIMITS = [
 // No PHP messages in replies (they can contain paths or database details), whatever the hosting's default.
 ini_set('display_errors', '0');
 set_exception_handler(static function (Throwable $e): void {
-    error_log('mawarunco lobby: ' . get_class($e));
+    // Enough to find the cause, nothing private: the error class, the line in this (public) file and, for
+    // database errors, the SQLSTATE and driver number (e.g. 1146 table missing, 1142 no right). Never the
+    // message, which can name the database, tables, user or paths.
+    $detail = (new ReflectionClass($e))->getShortName() . ' line ' . $e->getLine();
+    if ($e instanceof PDOException) {
+        $detail .= ' ' . preg_replace('/[^0-9A-Z]/', '', (string) $e->getCode()) . ' ' . (int) ($e->errorInfo[1] ?? 0);
+    }
+    error_log('mawarunco lobby: ' . $detail);
     http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'server error', 'protocol' => PROTOCOL]);
+    echo json_encode(['ok' => false, 'error' => "server error ($detail)", 'protocol' => PROTOCOL]);
 });
 
 header('Content-Type: application/json; charset=utf-8');
