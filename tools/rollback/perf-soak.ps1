@@ -38,9 +38,10 @@ function Invoke-Soak([string]$name, [string[]]$arguments) {
         Sort-Object Name | Select-Object -Last 1
     if (-not $report) { Write-Host '   FAIL: no performance report written'; return $false }
 
-    # Lines: " m:ss | frames | work avg / max | stutters, worst | memory (change) | ..."
+    # Lines: " m:ss | frames | work avg / max | stutters, worst | memory (change) | ..." (the numbers are
+    # padded: a max under 10 ms has two spaces after the slash)
     $rows = foreach ($line in Get-Content $report.FullName) {
-        if ($line -match '^\s*(\d+):(\d\d) \|\s*(\d+) \|\s*([\d.]+) / [\d.]+ \|\s*(\d+),\s*[\d.]+ \|\s*(\d+) ') {
+        if ($line -match '^\s*(\d+):(\d\d) \|\s*(\d+) \|\s*([\d.]+) /\s*[\d.]+ \|\s*(\d+),\s*[\d.]+ \|\s*(\d+) ') {
             [pscustomobject]@{
                 T = [int]$Matches[1] * 60 + [int]$Matches[2]
                 Work = [double]$Matches[4]
