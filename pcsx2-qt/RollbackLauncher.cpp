@@ -1854,7 +1854,12 @@ void RollbackLauncher::onCreateRoomClicked()
 	m_create_room_button->setEnabled(false);
 	m_join_room_button->setEnabled(false);
 	m_rooms_status->setText(tr("Creating the room ..."));
-	m_lobby->createRoom(name, m_country->currentData().toString().toStdString(), delay, rollback, port, code,
+	// The room must carry the public port from the start: a joiner gets the port once, and routers that
+	// change the port (carrier-grade NAT) drop packets to the local one. The game reports the port again
+	// with the heartbeat once it runs, but a joiner in the first seconds would be too early for that.
+	probePublicPort(port, [this, name, code, port, delay, rollback](int public_port) {
+	const int room_port = (public_port >= 1024 && public_port <= 65535) ? public_port : port;
+	m_lobby->createRoom(name, m_country->currentData().toString().toStdString(), delay, rollback, room_port, code,
 		[this, port, delay, rollback](LobbyClient::Result<LobbyClient::CreatedRoom> result) {
 			if (!result.value)
 			{
@@ -1876,6 +1881,7 @@ void RollbackLauncher::onCreateRoomClicked()
 				updateListButtons();
 			}
 		});
+	});
 }
 
 void RollbackLauncher::sendHeartbeat()

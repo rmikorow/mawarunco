@@ -422,6 +422,10 @@ pub struct GgrsNet {
     last_hello: Option<std::time::Instant>,
     punch: Option<SocketAddr>,
     last_punch: Option<std::time::Instant>,
+    /// Handshake packets that arrived (from the other player, or anyone using the handshake), and the
+    /// source port of the last one: tells a router that blocks everything from one that lets some through.
+    received: u32,
+    last_port: u16,
     /// Asks STUN servers for this socket's public address while the handshake runs (see stun.rs).
     stun: stun::StunClient,
 }
@@ -465,6 +469,8 @@ pub extern "C" fn ggrs_net_open(local_port: u16, remote_addr: *const c_char) -> 
             last_hello: None,
             punch: None,
             last_punch: None,
+            received: 0,
+            last_port: 0,
             stun: stun::StunClient::start(stun::SERVERS),
         })),
         Err(e) => {
@@ -522,6 +528,10 @@ pub extern "C" fn ggrs_net_poll(
                 continue;
             }
             let is_hs = packet.len() >= 5 && packet.starts_with(HS_MAGIC);
+            if is_hs {
+                net.received = net.received.saturating_add(1);
+                net.last_port = src.port();
+            }
             if net.is_host {
                 if is_hs && packet[4] == HS_HELLO && net.peer.is_none_or(|p| p == src) {
                     net.peer = Some(src);
@@ -588,6 +598,18 @@ pub extern "C" fn ggrs_net_poll(
     }
     // At least 1, so "done" is never confused with "waiting" (payloads are never empty in practice).
     payload.len().max(1) as i32
+}
+
+/// Handshake packets received so far; `last_port` (may be null) gets the source port of the last one.
+#[unsafe(no_mangle)]
+pub extern "C" fn ggrs_net_received(net: *mut GgrsNet, last_port: *mut u16) -> u32 {
+    // SAFETY: pointer from ggrs_net_open, not freed yet.
+    let Some(net) = (unsafe { net.as_mut() }) else { return 0 };
+    if !last_port.is_null() {
+        // SAFETY: the caller passes a valid u16 pointer.
+        unsafe { *last_port = net.last_port };
+    }
+    net.received
 }
 
 /// A free UDP port: `preferred` if it can be bound (0: none), else one the system picks; 0 if none.

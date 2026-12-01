@@ -613,12 +613,17 @@ void Netplay::Stop()
 	// A session that has not started yet stays pending (the boot state load also calls this).
 	if (s_net)
 	{
+		// Whether anything came through tells a router that blocks everything from a wrong port or address.
+		u16 last_port = 0;
+		const u32 received = ggrs_net_received(s_net, &last_port);
 		ggrs_net_free(s_net);
 		s_net = nullptr;
 		if (!s_session)
 		{
 			Rollback::EndInputInjection();
-			Console.WriteLn("Netplay: stopped before the session started");
+			Console.WriteLn(fmt::format("Netplay: stopped before the session started ({})",
+				(received == 0) ? std::string("nothing arrived from the other player") :
+								  fmt::format("{} packet(s) from the other player arrived, the last from port {}", received, last_port)));
 			return;
 		}
 	}
@@ -749,7 +754,8 @@ void Netplay::PollRoomHandshake()
 		if (!target.empty() && ggrs_net_punch(s_net, target.c_str()) == 0 && target != s_logged)
 		{
 			s_logged = target;
-			Console.WriteLn("Netplay: the lobby told where the joiner comes from; opening the way through the router");
+			Console.WriteLn(fmt::format("Netplay: the lobby told where the joiner comes from (port {}); opening the way through the router",
+				PortOf(target)));
 		}
 	}
 	const std::string local = RoomPayload();

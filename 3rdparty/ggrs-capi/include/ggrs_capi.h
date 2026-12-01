@@ -88,6 +88,8 @@ int32_t ggrs_net_punch(GgrsNet* net, const char* addr);
 /* Public address of the handshake's socket as STUN servers see it ("ip:port"); returns its length, 0 while
  * unknown. symmetric (may be NULL): 1 if the router picks a port per destination, 0 if not, -1 unknown. */
 size_t ggrs_net_public_address(GgrsNet* net, char* buf, size_t buf_len, int32_t* symmetric);
+/* Handshake packets received so far (any sender); last_port (may be NULL) gets the source port of the last. */
+uint32_t ggrs_net_received(GgrsNet* net, uint16_t* last_port);
 /* Blocking STUN query for a free local UDP port (call from a worker thread). Writes "ip:port". Returns 1
  * (found), 2 (found, router picks a port per destination), 0 (no answer), < 0 (port not free). */
 int32_t ggrs_stun_probe(uint16_t local_port, uint32_t timeout_ms, char* buf, size_t buf_len);
