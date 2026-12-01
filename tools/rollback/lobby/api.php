@@ -161,6 +161,12 @@ function load_config(): array
         if (is_file($file)) {
             $config = require $file;
             if (is_array($config)) {
+                // Every key (IP encryption, hashes) comes from the salt: refuse to run with a missing or
+                // placeholder one rather than store addresses under a guessable key.
+                $salt = (string) ($config['salt'] ?? '');
+                if ($salt === '' || str_starts_with($salt, 'REPLACE_')) {
+                    fail(500, 'server not configured');
+                }
                 return $config;
             }
         }
@@ -203,7 +209,15 @@ function derived_key(array $config, string $purpose): string
 /// Rate-limit key of the client: the key changes every day (UTC), so entries cannot be linked across days.
 function client_key(array $config): string
 {
-    return hash_hmac('sha256', client_ip(), derived_key($config, 'limits-' . gmdate('Y-m-d')));
+    // One IPv6 connection usually owns a whole /64 (billions of addresses): limit per /64, not per address,
+    // or a single client could get around every limit. (The lobby has no IPv6 address today; this keeps the
+    // limits working if the hosting adds one.)
+    $ip = client_ip();
+    $packed = @inet_pton($ip);
+    if ($packed !== false && strlen($packed) === 16) {
+        $ip = bin2hex(substr($packed, 0, 8)) . '::/64';
+    }
+    return hash_hmac('sha256', $ip, derived_key($config, 'limits-' . gmdate('Y-m-d')));
 }
 
 /// Finds a host's previous room without storing the address in the clear.
@@ -442,7 +456,9 @@ switch ($action) {
         $query = $pdo->prepare('SELECT * FROM mwr_rooms WHERE id = ?');
         $query->execute([$id]);
         $room = $query->fetch();
-        if (!$room || ($room['status'] !== 'playing' && $room['status'] !== 'open')) {
+        // Only running matches (what the launcher offers): a host still waiting in an open room shares its
+        // address only with the one player who joins.
+        if (!$room || $room['status'] !== 'playing') {
             fail(404, 'the match is gone');
         }
         if ($room['ver'] !== $ver) {
