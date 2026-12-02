@@ -403,7 +403,7 @@ void ChallengeEditor::addManualStep()
 	Challenges::Notation n;
 	if (!Challenges::ParseInput(input, &n))
 	{
-		setStatus(tr("'%1' is not numpad notation like 5B, 2C, 236A or j.C (or jc, djc, sj, ff).").arg(QString::fromStdString(input)), true);
+		setStatus(tr("'%1' is not numpad notation like 5B, 2C, 236A or j.C (or jc, djc, sj, ff, tkc).").arg(QString::fromStdString(input)), true);
 		return;
 	}
 	addStep(n.marker.empty() ? static_cast<u32>(m_manual_id->value()) : 0u, input);

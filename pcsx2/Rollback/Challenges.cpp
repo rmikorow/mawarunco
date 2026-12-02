@@ -223,6 +223,7 @@ const std::vector<Challenges::MarkerInfo>& Challenges::Markers()
 		{"djc", "double jump cancel"},
 		{"sj", "super jump"},
 		{"ff", "fast fall (hold down in the air)"},
+		{"tkc", "tiger knee cancel"},
 	};
 	return markers;
 }
@@ -363,7 +364,7 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 				if (!ParseInput(step.input, &n))
 				{
 					problem(where, fmt::format("step {}: input '{}' is not numpad notation like 5B, 2C, 236A or j.C "
-					                           "(or jc, djc, sj, ff)", step_no, step.input));
+					                           "(or jc, djc, sj, ff, tkc)", step_no, step.input));
 					ok = false;
 					break;
 				}
@@ -408,7 +409,7 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 				return;
 			if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_STEPS)
 			{
-				problem(where, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff)", MAX_STEPS));
+				problem(where, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff, tkc)", MAX_STEPS));
 				return;
 			}
 			result.push_back(std::move(c));
@@ -1484,7 +1485,7 @@ std::string Challenges::SaveChallenge(const Challenge& c, const std::string& ori
 	}
 	if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_STEPS)
 	{
-		Error::SetString(error, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff)", MAX_STEPS));
+		Error::SetString(error, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff, tkc)", MAX_STEPS));
 		return {};
 	}
 	for (const Step& st : c.steps)
