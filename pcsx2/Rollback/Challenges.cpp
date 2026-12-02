@@ -479,9 +479,8 @@ std::string Challenges::BootScript(const std::string& character, int menu_downs)
 	std::string s = BootShortcut::MenuScript(menu_downs);
 	if (chr->row == 1)
 		s += " DOWN w40";
-	int presses = static_cast<int>(chr->col) - 3;
-	if (chr->row == 0 && presses > 0)
-		presses--; // the cursor skips "random" (top row, column 4)
+	// The cursor stops on "random" (top row, column 4) like on a character (measured 2026-12-02).
+	const int presses = static_cast<int>(chr->col) - 3;
 	for (int i = 0; i < std::abs(presses); i++)
 		s += (presses > 0) ? " RIGHT w40" : " LEFT w40";
 	// Character and colour: the mission select screen, where challenge mode takes over.
