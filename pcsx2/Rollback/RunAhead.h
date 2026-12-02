@@ -20,6 +20,8 @@ namespace RunAhead
 
 	/// Offline driver: true while run-ahead runs without netplay.
 	bool IsActive();
+	/// True while the frame that just ran was speculative (its state is thrown away with the restore).
+	bool IsSpeculative();
 	void OnInputPolled();
 	void OnExecutionExited();
 	void Abort();

@@ -232,6 +232,11 @@ bool RunAhead::IsActive()
 	return true;
 }
 
+bool RunAhead::IsSpeculative()
+{
+	return s_state == State::Spec;
+}
+
 void RunAhead::OnInputPolled()
 {
 	if (!IsActive())

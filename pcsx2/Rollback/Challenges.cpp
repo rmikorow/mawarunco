@@ -5,6 +5,7 @@
 #include "Rollback/BootShortcut.h"
 #include "Rollback/FucButtons.h"
 #include "Rollback/Rollback.h"
+#include "Rollback/RunAhead.h"
 #include "SIO/Pad/PadTypes.h"
 
 #include "Config.h"
@@ -1697,6 +1698,11 @@ void Challenges::OnInputPolled()
 		if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
 		{
 			FillGauge();
+			// Run-ahead: a speculative frame is undone by the restore. The combo, the clear, the recording and
+			// the demo capture follow the real frames only (a predicted move that starts a frame later in the
+			// real frame looked like a shrinking history = a new combo, and long combos lost their start).
+			if (RunAhead::IsSpeculative())
+				return;
 			TrackCombo();
 			if (recording)
 				RecordFrame();
