@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rmikorow/mawarunco/releases/latest"><b>Download for Windows</b></a>
+  <a href="https://github.com/rmikorow/mawarunco/releases/latest"><b>Download for Windows and Linux</b></a>
   &nbsp;·&nbsp;
   <a href="https://rmikorow.github.io/mawarunco/">Website</a>
   &nbsp;·&nbsp;
@@ -38,6 +38,7 @@ SCPH-10000) and your own copy of the game.
 | **Player names** | Shown above the health bar next to the win counter, e.g. `MAWARU / 2WINS`. |
 | **Start window** | Online, training, challenges, button config and display: 4:3 resolutions, window or fullscreen. |
 | **Challenges** | Custom combo missions from YAML files, shown on the game's own combo bar (A / B / C notation), with demos and an editor that builds combos from each character's measured moves. |
+| **Windows and Linux** | A Windows build and a Linux AppImage of the same version play with each other: both emulate the game exactly alike (tested: same memory checksums, no desync in a match between the two). |
 | **Installer** | Per user, no admin rights. It asks for your BIOS and disc image, and updates keep your settings. |
 | **Desync diagnostics** | Checksums every second; on a desync both sides log per-block memory hashes, so the cause can be found. |
 
@@ -70,6 +71,23 @@ only that BIOS and connections between different BIOS versions are refused.
 
 Windows SmartScreen may warn because the files are not signed ("More info" →
 "Run anyway"). Each release lists SHA-256 checksums for every file.
+
+### Linux
+
+1. Download **`Mawarunco-v<version>-x86_64.AppImage`** from the
+   [latest release](https://github.com/rmikorow/mawarunco/releases/latest),
+   make it executable (`chmod +x Mawarunco-*.AppImage`, or in the file
+   manager's properties) and start it.
+2. In the start window, choose your BIOS and your disc image with *Browse...*,
+   or put them into `~/.config/Mawarunco/bios` and `~/.config/Mawarunco/game`.
+3. Then as above: button config, name, *Online*.
+
+Settings, challenges and logs live in `~/.config/Mawarunco` (a PCSX2
+installed next to it keeps its own settings). For a new version the start
+window opens the release page: download the new AppImage and replace the old
+one. Linux and Windows players play with each other when they have the same
+version. The AppImage is built on Ubuntu 22.04 and runs on most distributions
+from that age on.
 
 ### Reporting bugs
 
@@ -219,6 +237,15 @@ names it `Mawarunco.exe` for players. The command line also works for testing:
 pcsx2-qtx64-clang.exe -batch -netplay "host=7000,delay=1,rollback=2,boot" -- game.iso
 pcsx2-qtx64-clang.exe -batch -netplay "join=<host ip>:7000,delay=1,rollback=2,boot" -- game.iso
 ```
+
+## Building (Linux AppImage)
+
+In Ubuntu 22.04 (also WSL), like upstream's `linux_build_qt.yml`: the packages
+listed there, the dependencies from
+`.github/workflows/scripts/linux/build-dependencies-qt.sh ~/deps` and a rustup
+install. Then `tools/rollback/linux/make-appimage.sh <Windows repo>`: it builds
+with clang 17 and packs the AppImage with the settings of the last Windows
+package (run `make-netplay-package.ps1` first) and the game patches.
 
 ## How it was made
 
