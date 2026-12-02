@@ -1094,6 +1094,30 @@ set(pcsx2LTOSources
 	${pcsx2GSHeaders}
 )
 
+# Rollback fork: the GGRS C wrapper (3rdparty/ggrs-capi, Rust static library) is built with cargo, as the
+# MSBuild projects do (ggrs-capi.props). Cargo from PATH or ~/.cargo/bin (a normal rustup install).
+find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
+set(GGRS_CAPI_DIR "${CMAKE_SOURCE_DIR}/3rdparty/ggrs-capi")
+set(GGRS_CAPI_TARGET_DIR "${CMAKE_BINARY_DIR}/ggrs-capi")
+set(GGRS_CAPI_LIB "${GGRS_CAPI_TARGET_DIR}/release/${CMAKE_STATIC_LIBRARY_PREFIX}ggrs_capi${CMAKE_STATIC_LIBRARY_SUFFIX}")
+file(GLOB GGRS_CAPI_RUST_SOURCES CONFIGURE_DEPENDS "${GGRS_CAPI_DIR}/src/*.rs")
+add_custom_command(
+	OUTPUT "${GGRS_CAPI_LIB}"
+	COMMAND "${CARGO_EXECUTABLE}" build --release --quiet --manifest-path "${GGRS_CAPI_DIR}/Cargo.toml"
+		--target-dir "${GGRS_CAPI_TARGET_DIR}"
+	DEPENDS ${GGRS_CAPI_RUST_SOURCES} "${GGRS_CAPI_DIR}/Cargo.toml" "${GGRS_CAPI_DIR}/Cargo.lock"
+	COMMENT "Building ggrs-capi (cargo)"
+	VERBATIM)
+add_custom_target(ggrs_capi_build DEPENDS "${GGRS_CAPI_LIB}")
+add_library(ggrs_capi STATIC IMPORTED GLOBAL)
+set_target_properties(ggrs_capi PROPERTIES
+	IMPORTED_LOCATION "${GGRS_CAPI_LIB}"
+	INTERFACE_INCLUDE_DIRECTORIES "${GGRS_CAPI_DIR}/include")
+add_dependencies(ggrs_capi ggrs_capi_build)
+add_dependencies(PCSX2 ggrs_capi_build)
+find_package(Threads REQUIRED)
+target_link_libraries(PCSX2_FLAGS INTERFACE ggrs_capi Threads::Threads ${CMAKE_DL_LIBS} m)
+
 if(ARCH_X86)
 	list(APPEND pcsx2LTOSources ${pcsx2x86Sources} ${pcsx2x86Headers})
 	target_link_libraries(PCSX2_FLAGS INTERFACE zydis)

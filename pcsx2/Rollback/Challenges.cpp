@@ -212,7 +212,8 @@ std::string Challenges::FindCharacter(std::string_view name)
 
 std::string Challenges::Folder()
 {
-	return Path::Combine(EmuFolders::AppRoot, "challenges");
+	// The data folder: next to the program in the Windows package (portable), ~/.config/Mawarunco on Linux.
+	return Path::Combine(EmuFolders::DataRoot, "challenges");
 }
 
 const std::vector<Challenges::MarkerInfo>& Challenges::Markers()

@@ -927,7 +927,11 @@ void RollbackLauncher::onUpdateClicked()
 	if (!m_release || QtHost::IsVMValid())
 		return;
 	const LauncherUpdate::Release release = *m_release;
+#ifdef _WIN32
 	const bool installable = !release.archive_url.empty() && !release.checksum_url.empty();
+#else
+	const bool installable = false; // the Linux AppImage is replaced by hand: the release page has it
+#endif
 	QMessageBox box(QMessageBox::Question, windowTitle(),
 		installable ?
 			tr("A new patch is available: Mawarunco %1 (you have %2).\n\nDownload and install it now? Mawarunco "
@@ -1572,14 +1576,14 @@ bool RollbackLauncher::refreshStatus()
 	}
 
 	// Game: the chosen disc image ([Launcher] GamePath, set by the installer or "Browse..."), otherwise the
-	// first disc image in the "game" folder next to the emulator.
+	// first disc image in the "game" folder of the data folder (next to the emulator in the Windows package).
 	m_game_path.clear();
 	if (const std::string chosen = Host::GetBaseStringSettingValue(SECTION, "GamePath", "");
 		!chosen.empty() && FileSystem::FileExists(chosen.c_str()))
 	{
 		m_game_path = chosen;
 	}
-	const std::string game_dir = Path::Combine(EmuFolders::AppRoot, "game");
+	const std::string game_dir = Path::Combine(EmuFolders::DataRoot, "game");
 	FileSystem::FindResultsArray files;
 	FileSystem::FindFiles(game_dir.c_str(), "*",
 		FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_RECURSIVE | FILESYSTEM_FIND_SORT_BY_NAME, &files);

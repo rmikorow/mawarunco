@@ -2221,11 +2221,14 @@ bool EmuFolders::SetDataDirectory(Error* error)
 				CoTaskMemFree(documents_directory);
 			}
 #elif defined(__linux__) || defined(__FreeBSD__)
+			// Rollback fork: Mawarunco keeps its own folder ($XDG_CONFIG_HOME/Mawarunco or ~/.config/Mawarunco), so
+			// a PCSX2 installed next to it keeps its settings.
+			static constexpr char DATA_DIR_NAME[] = "Mawarunco";
 			// Use $XDG_CONFIG_HOME/PCSX2 if it exists.
 			const char* xdg_config_home = getenv("XDG_CONFIG_HOME");
 			if (xdg_config_home && Path::IsAbsolute(xdg_config_home))
 			{
-				DataRoot = Path::RealPath(Path::Combine(xdg_config_home, "PCSX2"));
+				DataRoot = Path::RealPath(Path::Combine(xdg_config_home, DATA_DIR_NAME));
 			}
 			else
 			{
@@ -2238,7 +2241,7 @@ bool EmuFolders::SetDataDirectory(Error* error)
 					if (!FileSystem::DirectoryExists(config_dir.c_str()))
 						FileSystem::CreateDirectoryPath(config_dir.c_str(), false);
 
-					DataRoot = Path::RealPath(Path::Combine(config_dir, "PCSX2"));
+					DataRoot = Path::RealPath(Path::Combine(config_dir, DATA_DIR_NAME));
 				}
 			}
 #elif defined(__APPLE__)

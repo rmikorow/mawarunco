@@ -1327,6 +1327,41 @@ void Host::OnCaptureStopped()
 	emit g_emu_thread->onCaptureStopped();
 }
 
+/// Rollback fork: a package whose program folder is read-only (the Linux AppImage) brings its defaults in
+/// resources/rollback: inis/PCSX2.ini (launcher mode) is copied once, when the data folder has no settings yet;
+/// the files in challenges/ (the built-in challenges and the move table) on every start when they differ, so a new
+/// version brings its own (the player's files there have other names). The Windows package has no such folder.
+static void SeedRollbackDataDirectory()
+{
+	const std::string seed = Path::Combine(EmuFolders::Resources, "rollback");
+	if (!FileSystem::DirectoryExists(seed.c_str()))
+		return;
+	auto copy_if = [](const std::string& from, const std::string& to, bool only_if_missing) {
+		const std::optional<std::string> data = FileSystem::ReadFileToString(from.c_str());
+		if (!data.has_value())
+			return;
+		if (FileSystem::FileExists(to.c_str()))
+		{
+			if (only_if_missing || FileSystem::ReadFileToString(to.c_str()) == data)
+				return;
+		}
+		FileSystem::CreateDirectoryPath(std::string(Path::GetDirectory(to)).c_str(), true);
+		if (FileSystem::WriteStringToFile(to.c_str(), data.value()))
+			Console.WriteLnFmt("Rollback: {} from the package.", to);
+	};
+	copy_if(Path::Combine(seed, "inis/PCSX2.ini"), Path::Combine(EmuFolders::DataRoot, "inis/PCSX2.ini"), true);
+	FileSystem::FindResultsArray files;
+	FileSystem::FindFiles(Path::Combine(seed, "challenges").c_str(), "*.yaml", FILESYSTEM_FIND_FILES, &files);
+	for (const FILESYSTEM_FIND_DATA& fd : files)
+	{
+		copy_if(fd.FileName, Path::Combine(EmuFolders::DataRoot, Path::Combine("challenges", Path::GetFileName(fd.FileName))),
+			false);
+	}
+	// The folders the launcher looks in for the player's BIOS and disc image.
+	for (const char* dir : {"bios", "game"})
+		FileSystem::CreateDirectoryPath(Path::Combine(EmuFolders::DataRoot, dir).c_str(), false);
+}
+
 bool QtHost::InitializeConfig()
 {
 	Error error;
@@ -1356,6 +1391,8 @@ bool QtHost::InitializeConfig()
 
 	// Write crash dumps to the data directory, since that'll be accessible for certain.
 	CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
+
+	SeedRollbackDataDirectory();
 
 	// Load main settings ini
 	const std::string path = Path::Combine(EmuFolders::Settings, "PCSX2.ini");
