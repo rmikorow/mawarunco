@@ -46,6 +46,9 @@ class Error;
 namespace Challenges
 {
 	static constexpr size_t MAX_STEPS = 24; // steps of a game condition
+	/// Moves of a challenge. Mawarunco follows the combo itself (the game's history holds only 24); the game's
+	/// combo counter stops at 999 as well.
+	static constexpr size_t MAX_CHALLENGE_STEPS = 999;
 
 	struct Step
 	{

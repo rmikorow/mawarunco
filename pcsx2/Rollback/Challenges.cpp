@@ -43,7 +43,6 @@ namespace Challenges
 	static constexpr u32 COND0 = 0x51d9e8;          // first condition of group 0: flags (bit 0 = done)
 	static constexpr u32 COND0_CHECK = COND0 + 8;   // check function; 0x37b500 = Combination
 	static constexpr u32 COMBINATION_CHECK = 0x37b500;
-	static constexpr u32 PROGRESS = 0x51d9b4;       // matching steps of the current combo
 
 	// Step routine (re/mission/mission_stub.py in the project notes): the step setter jumps to it; with the
 	// flag set it copies the custom steps into the condition on index 0 and ignores the script's values.
@@ -105,6 +104,7 @@ namespace Challenges
 	static constexpr u32 FIGHTER_SLOTS = 0x51c874;  // 10 fighter pointers, 8 bytes apart; fighter +4 = port
 	static constexpr u32 FIGHTER_X = 0x460;          // position (float x, y)
 	static constexpr u32 FIGHTER_HISTORY = 0x560;    // hit history: 24 move IDs, newest first, -1 = empty
+	static constexpr u32 HISTORY_SLOTS = 24;
 	static constexpr u32 NEVER_MATCHES = 0xffff;
 	static constexpr u32 P1_FIGHTER = 0x5240b4;      // pointer to player 1's fighter
 	static constexpr u32 MISSION_STATE = 0x51d9a8;   // bit 2: the mission no longer counts successes
@@ -124,7 +124,6 @@ namespace Challenges
 	static std::array<RecFrame, 128> s_rec_ring; // CPU thread
 	static u64 s_rec_frame = 0;                  // CPU thread: frames recorded
 	static u64 s_rec_used = 0;                   // CPU thread: first frame a new button press may come from
-	static u32 s_rec_count = 0;                  // CPU thread: history entries seen
 	static std::vector<std::pair<u32, std::string>> s_rec_seen; // CPU thread: notation per move ID this session
 
 	// Demos (see HasDemo / SetDemo). s_demo_request/s_demo_auto/s_demo_running: s_mutex.
@@ -407,9 +406,9 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 			}
 			if (!ok)
 				return;
-			if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_STEPS)
+			if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_CHALLENGE_STEPS)
 			{
-				problem(where, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff, tkc)", MAX_STEPS));
+				problem(where, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff, tkc)", MAX_CHALLENGE_STEPS));
 				return;
 			}
 			result.push_back(std::move(c));
@@ -742,6 +741,110 @@ namespace Challenges
 		return world == s_right_sign;
 	}
 
+	// Combo tracking. The game's hit history (fighter + 0x560) holds only the last 24 moves: a new move is shifted
+	// in at the front and the oldest falls out (FUN_0019e550); the game clears it when the combo ends. Mawarunco
+	// follows it every frame and keeps the whole combo, so a challenge can be longer than 24 moves. The game itself
+	// gets a step that never matches and Mawarunco checks the combo (CheckClear). CPU thread.
+	// Not detectable: a move that repeats while all 24 entries already hold that same move (nothing changes).
+	static std::array<u32, HISTORY_SLOTS> s_trk_prev = [] {  // history seen in the last frame
+		std::array<u32, HISTORY_SLOTS> a;
+		a.fill(0xffffffffu);
+		return a;
+	}();
+	static u32 s_trk_fighter = 0;
+	static std::vector<u32> s_combo;                   // move IDs of the combo in progress, oldest first
+	static std::vector<u32> s_check_ids;               // the installed challenge's moves
+	static std::atomic<u32> s_progress{0};             // leading moves of the challenge done (for the bar)
+
+	static void ResetTracking()
+	{
+		s_trk_prev.fill(0xffffffffu);
+		s_trk_fighter = 0;
+		s_combo.clear();
+		s_progress.store(0, std::memory_order_relaxed);
+	}
+
+	static void TrackCombo()
+	{
+		const u32 fighter = memRead32(P1_FIGHTER);
+		std::array<u32, HISTORY_SLOTS> h;
+		h.fill(0xffffffffu);
+		if (fighter)
+		{
+			for (u32 i = 0; i < HISTORY_SLOTS; i++)
+				h[i] = memRead32(fighter + FIGHTER_HISTORY + i * 4);
+		}
+		if (fighter != s_trk_fighter)
+		{
+			ResetTracking();
+			s_trk_fighter = fighter;
+		}
+		// Empty slots are -1; before the fight they can still be 0 (no move has ID 0).
+		auto valid_count = [](const std::array<u32, HISTORY_SLOTS>& a) {
+			size_t n = 0;
+			while (n < a.size() && static_cast<s32>(a[n]) > 0)
+				n++;
+			return n;
+		};
+		const size_t n = valid_count(h);
+		const size_t pn = valid_count(s_trk_prev);
+		auto push_newest = [&](size_t count) {
+			for (size_t j = count; j-- > 0;)
+				s_combo.push_back(h[j]);
+		};
+		if (n == 0)
+		{
+			s_combo.clear();
+		}
+		else if (h != s_trk_prev)
+		{
+			// Shifted by k: the k newest entries are new, the rest is the previous history moved back.
+			size_t shift = 0;
+			for (size_t k = 1; k <= n && shift == 0; k++)
+			{
+				if (n != std::min(pn + k, h.size()))
+					continue;
+				bool same = true;
+				for (size_t i = 0; i + k < n && same; i++)
+					same = (h[i + k] == s_trk_prev[i]);
+				if (same)
+					shift = k;
+			}
+			if (shift > 0)
+			{
+				push_newest(shift);
+			}
+			else if (n == pn && std::equal(h.begin() + 1, h.begin() + n, s_trk_prev.begin() + 1))
+			{
+				// The newest entry changed in place.
+				if (s_combo.empty())
+					s_combo.push_back(h[0]);
+				else
+					s_combo.back() = h[0];
+			}
+			else if (n < pn)
+			{
+				// Cleared and a new combo started in the same frame.
+				s_combo.clear();
+				push_newest(n);
+			}
+			else
+			{
+				// Anything else: keep what fell out of the history before, take the history as it is now.
+				s_combo.resize(s_combo.size() >= pn ? s_combo.size() - pn : 0);
+				push_newest(n);
+			}
+			if (s_combo.size() > MAX_CHALLENGE_STEPS + HISTORY_SLOTS)
+				s_combo.erase(s_combo.begin(), s_combo.begin() + (s_combo.size() - MAX_CHALLENGE_STEPS));
+		}
+		s_trk_prev = h;
+
+		u32 progress = 0;
+		while (progress < s_combo.size() && progress < s_check_ids.size() && s_combo[progress] == s_check_ids[progress])
+			progress++;
+		s_progress.store(progress, std::memory_order_relaxed);
+	}
+
 	/// One frame of the recording mission: keeps the inputs, follows player 1's hit history.
 	static void RecordFrame()
 	{
@@ -777,14 +880,7 @@ namespace Challenges
 		s_rec_ring[s_rec_frame % s_rec_ring.size()] = rf;
 		s_rec_frame++;
 
-		u32 hist[MAX_STEPS];
-		u32 count = 0;
-		for (u32 i = 0; i < MAX_STEPS; i++)
-		{
-			hist[i] = memRead32(p1 + FIGHTER_HISTORY + i * 4);
-			if (count == i && static_cast<s32>(hist[i]) >= 0)
-				count++;
-		}
+		// The combo as TrackCombo follows it (any length).
 		std::vector<Step> live;
 		std::string character;
 		{
@@ -792,32 +888,33 @@ namespace Challenges
 			live = s_rec_live;
 			character = s_rec_character;
 		}
+		const auto same_id = [](const Step& st, u32 id) { return st.id == id; };
 		bool changed = false;
-		if (count > s_rec_count)
+		const bool continues = s_combo.size() >= live.size() && std::equal(live.begin(), live.end(), s_combo.begin(), same_id);
+		if (!continues)
 		{
-			for (int j = static_cast<int>(count - s_rec_count) - 1; j >= 0; j--)
+			if (!live.empty() && s_combo.size() == live.size() && std::equal(live.begin(), live.end() - 1, s_combo.begin(), same_id))
 			{
-				live.push_back(Step{KnownInput(character, hist[j], GuessInput(live)), hist[j]});
-				Console.WriteLn(fmt::format("Challenge: hit {} ({})", hist[j], live.back().input));
+				// The newest move changed in place: take the new one.
+				live.pop_back();
+			}
+			else
+			{
+				// The combo ended (the game clears the history): keep it if it had at least two hits.
+				if (live.size() >= 2)
+					SaveRecording(character, live);
+				if (live.size() >= 2)
+					s_reload = true;
+				live.clear();
 			}
 			changed = true;
 		}
-		else if (count < s_rec_count)
+		for (size_t j = live.size(); j < s_combo.size(); j++)
 		{
-			// The combo ended (the game clears the history): keep it if it had at least two hits.
-			if (live.size() >= 2)
-				SaveRecording(character, live);
-			if (live.size() >= 2)
-				s_reload = true;
-			live.clear();
-			for (int j = static_cast<int>(count) - 1; j >= 0; j--)
-			{
-				live.push_back(Step{KnownInput(character, hist[j], GuessInput(live)), hist[j]});
-				Console.WriteLn(fmt::format("Challenge: hit {} ({})", hist[j], live.back().input));
-			}
+			live.push_back(Step{KnownInput(character, s_combo[j], GuessInput(live)), s_combo[j]});
+			Console.WriteLn(fmt::format("Challenge: hit {} ({})", s_combo[j], live.back().input));
 			changed = true;
 		}
-		s_rec_count = count;
 		if (changed)
 		{
 			std::unique_lock lock(s_mutex);
@@ -842,16 +939,8 @@ namespace Challenges
 		if (!active || memRead32(COND0_CHECK) != COMBINATION_CHECK || (memRead32(COND0) & 3) != 0 ||
 			(memRead32(MISSION_STATE) & 2) != 0)
 			return;
-		u32 steps = 0;
-		for (u32 i = 0; i < MAX_STEPS; i++)
-			steps += (memRead32(COND0 + 0x14 + i * 4) != 0) ? 1 : 0;
-		const u32 fighter = memRead32(P1_FIGHTER);
-		if (steps == 0 || !fighter || memRead32(PROGRESS) != steps)
-			return;
-		u32 hits = 0;
-		for (u32 i = 0; i < MAX_STEPS; i++)
-			hits += (static_cast<s32>(memRead32(fighter + FIGHTER_HISTORY + i * 4)) >= 0) ? 1 : 0;
-		if (hits != steps)
+		// The whole combo (TrackCombo) must be exactly the challenge's moves.
+		if (s_check_ids.empty() || s_combo != s_check_ids)
 			return;
 		memWrite32(SUCCESS_COUNT, memRead32(SUCCESS_COUNT) + 1);
 		u32 flags = memRead32(COND0) | 2;
@@ -1098,6 +1187,7 @@ void Challenges::OnScriptedFrame()
 	if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
 	{
 		FillGauge();
+		TrackCombo();
 		if (recording)
 			RecordFrame();
 		CheckClear();
@@ -1355,7 +1445,7 @@ namespace Challenges
 		}
 		if (s_demo_started)
 		{
-			s_demo_best = std::max(s_demo_best, memRead32(PROGRESS));
+			s_demo_best = std::max(s_demo_best, s_progress.load(std::memory_order_relaxed));
 			if (s_demo_pos >= s_demo_frames.size() + DEMO_TAIL)
 			{
 				StopDemo("Demo finished. Your turn.");
@@ -1483,9 +1573,9 @@ std::string Challenges::SaveChallenge(const Challenge& c, const std::string& ori
 		Error::SetString(error, "a challenge needs a name and a character");
 		return {};
 	}
-	if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_STEPS)
+	if (const size_t checked = CheckedSteps(c); checked == 0 || checked > MAX_CHALLENGE_STEPS)
 	{
-		Error::SetString(error, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff, tkc)", MAX_STEPS));
+		Error::SetString(error, fmt::format("a challenge has 1 to {} moves (plus jc, djc, sj, ff, tkc)", MAX_CHALLENGE_STEPS));
 		return {};
 	}
 	for (const Step& st : c.steps)
@@ -1608,6 +1698,7 @@ void Challenges::OnInputPolled()
 		if (memRead32(GAME_MODE) == 8 && memRead32(SCENE) == 12)
 		{
 			FillGauge();
+			TrackCombo();
 			if (recording)
 				RecordFrame();
 			CheckClear();
@@ -1721,8 +1812,7 @@ void Challenges::OnInputPolled()
 				if (std::exchange(s_demo_request, false))
 				{
 					// Demo: a step that never matches at the end, so the game cannot count it as cleared.
-					if (CheckedSteps(*chosen) < MAX_STEPS)
-						chosen->steps.push_back(Step{"5B", NEVER_MATCHES});
+					chosen->steps.push_back(Step{"5B", NEVER_MATCHES});
 					s_demo_running = true;
 				}
 			}
@@ -1747,7 +1837,6 @@ void Challenges::OnInputPolled()
 		if (Install())
 			s_sequence = 0;
 		s_rec_frame = s_rec_used = 0;
-		s_rec_count = 0;
 		s_rec_seen.clear();
 		s_right_sign = 0.0f;
 	}
@@ -1802,8 +1891,13 @@ bool Challenges::Install()
 	}
 	for (size_t i = 0; i < std::size(STUB_CODE); i++)
 		memWrite32(STUB + static_cast<u32>(i) * 4, STUB_CODE[i]);
+	// The game gets one step that never matches, so it never clears the mission itself and the combo can be
+	// longer than its 24 condition steps; Mawarunco follows the combo and clears it (TrackCombo, CheckClear).
 	for (size_t i = 0; i < MAX_STEPS; i++)
-		memWrite32(STEPS + static_cast<u32>(i) * 4, (i < ids.size()) ? ids[i] : 0);
+		memWrite32(STEPS + static_cast<u32>(i) * 4, (i == 0) ? NEVER_MATCHES : 0);
+	const size_t installed_steps = ids.size();
+	s_check_ids = std::move(ids);
+	ResetTracking();
 	memWrite32(FLAG, 1);
 	memWrite32(SETTER, SETTER_PATCH[0]);
 	memWrite32(SETTER + 4, SETTER_PATCH[1]);
@@ -1811,7 +1905,7 @@ bool Challenges::Install()
 		std::unique_lock lock(s_mutex);
 		s_installed = true;
 	}
-	Console.WriteLn(fmt::format("Challenge: installed ({} steps).", ids.size()));
+	Console.WriteLn(fmt::format("Challenge: installed ({} steps).", installed_steps));
 	return true;
 }
 
@@ -1829,8 +1923,9 @@ void Challenges::OnShutdown()
 	s_sequence = -1;
 	s_reload = false;
 	s_rec_frame = s_rec_used = 0;
-	s_rec_count = 0;
 	s_rec_seen.clear();
+	s_check_ids.clear();
+	ResetTracking();
 }
 
 // ---- Combo bar ----
@@ -1907,6 +2002,64 @@ namespace Challenges
 			first = false;
 		}
 		return rows;
+	}
+
+	/// A long combo shows at most this many rows of the bar at a time.
+	static constexpr int MAX_BAR_ROWS = 3;
+
+	/// The steps of a long combo that fit in MAX_BAR_ROWS rows: whole rows, scrolled so that the next move to do
+	/// (index "progress" among the moves) is in view with the row before it. Returns [first, last).
+	static std::pair<size_t, size_t> VisibleSteps(const std::vector<Step>& steps, float x, float max_x, float cell, u32 progress)
+	{
+		std::vector<int> row(steps.size(), 0);
+		int r = 0;
+		float cur = x;
+		bool first = true;
+		size_t target = steps.size();
+		u32 moves = 0;
+		for (size_t i = 0; i < steps.size(); i++)
+		{
+			Notation n;
+			if (ParseInput(steps[i].input, &n))
+			{
+				const float sw = StepWidth(n, cell, !first);
+				if (!first && cur + sw > max_x)
+				{
+					r++;
+					cur = x;
+				}
+				cur += sw;
+				first = false;
+				if (n.marker.empty())
+				{
+					if (moves == progress && target == steps.size())
+						target = i;
+					moves++;
+				}
+			}
+			row[i] = r;
+		}
+		const int total = r + 1;
+		if (total <= MAX_BAR_ROWS)
+			return {0, steps.size()};
+		const int target_row = (target < steps.size()) ? row[target] : r;
+		const int first_row = std::clamp(target_row - 1, 0, total - MAX_BAR_ROWS);
+		size_t a = 0;
+		while (a < steps.size() && row[a] < first_row)
+			a++;
+		size_t b = a;
+		while (b < steps.size() && row[b] < first_row + MAX_BAR_ROWS)
+			b++;
+		return {a, b};
+	}
+
+	/// The visible part of a combo and the progress within it (see VisibleSteps).
+	static std::vector<Step> WindowSteps(const std::vector<Step>& steps, float x, float max_x, float cell, u32* progress)
+	{
+		const auto [a, b] = VisibleSteps(steps, x, max_x, cell, *progress);
+		const u32 before = static_cast<u32>(std::count_if(steps.begin(), steps.begin() + a, [](const Step& st) { return st.id != 0; }));
+		*progress = (*progress > before) ? *progress - before : 0;
+		return std::vector<Step>(steps.begin() + a, steps.begin() + b);
 	}
 
 	/// Draws the combo from x on the row centred at cy; a step that would pass max_x starts the next row
@@ -2123,11 +2276,14 @@ void Challenges::DrawOverlay()
 		const float fs = bh * 0.55f;
 		const float msg_w = message.empty() ? 0.0f : font->CalcTextSizeA(fs, FLT_MAX, 0.0f, message.c_str()).x + bh * 0.8f;
 		const float cx0 = x0 + bh * 2.6f, cmax = std::max(x1 - msg_w - bh * 0.3f, x0 + (x1 - x0) * 0.5f);
-		const int rows = ComboRows(live, cx0, cmax, bh * 0.86f);
+		// A long recording shows its newest rows.
+		u32 rec_progress = static_cast<u32>(std::count_if(live.begin(), live.end(), [](const Step& st) { return st.id != 0; }));
+		const std::vector<Step> shown = WindowSteps(live, cx0, cmax, bh * 0.86f, &rec_progress);
+		const int rows = ComboRows(shown, cx0, cmax, bh * 0.86f);
 		dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, top + bh * static_cast<float>(rows)), IM_COL32(0, 0, 0, 255));
 		dl->AddCircleFilled(ImVec2(x0 + bh * 0.6f, cy), bh * 0.22f, IM_COL32(230, 40, 50, 255));
 		dl->AddText(font, fs, ImVec2(x0 + bh * 1.0f, cy - fs * 0.6f), IM_COL32(230, 40, 50, 255), "REC");
-		DrawCombo(dl, cx0, cy, bh * 0.86f, live, 0, false, cmax, bh);
+		DrawCombo(dl, cx0, cy, bh * 0.86f, shown, 0, false, cmax, bh);
 		if (!message.empty())
 		{
 			const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, message.c_str());
@@ -2150,7 +2306,7 @@ void Challenges::DrawOverlay()
 		demo = s_demo_running;
 	}
 	std::erase_if(ch.steps, [](const Step& st) { return st.id == NEVER_MATCHES; });
-	const u32 progress = std::min<u32>(ReadEE32(PROGRESS), static_cast<u32>(CheckedSteps(ch)));
+	const u32 progress = std::min<u32>(s_progress.load(std::memory_order_relaxed), static_cast<u32>(CheckedSteps(ch)));
 
 	// The game's bar: a black band over the full width, rows 31-57 of a 620 line picture. A long combo wraps:
 	// the band grows by one such row per extra line; the challenge name stays at the right of the first row.
@@ -2160,13 +2316,23 @@ void Challenges::DrawOverlay()
 	const float cy = top + bh * 0.5f;
 	ImFont* font = ImGui::GetFont();
 	const float fs = bh * 0.55f;
-	const std::string title = demo ? fmt::format("DEMO  -  {}", ch.name) : done ? fmt::format("{}  -  CLEAR", ch.name) : ch.name;
-	const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, title.c_str());
+	// A combo longer than the bar's rows scrolls with the progress and shows "done / moves" in the title.
+	const u32 moves = static_cast<u32>(CheckedSteps(ch));
+	std::string title = demo ? fmt::format("DEMO  -  {}", ch.name) : done ? fmt::format("{}  -  CLEAR", ch.name) : ch.name;
 	const float cx0 = x0 + w * (12.0f / 827.0f);
-	const float cmax = std::max(x1 - ts.x - bh * 0.9f, x0 + w * 0.5f);
-	const int rows = ComboRows(ch.steps, cx0, cmax, bh * 0.86f);
+	ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, title.c_str());
+	float cmax = std::max(x1 - ts.x - bh * 0.9f, x0 + w * 0.5f);
+	if (ComboRows(ch.steps, cx0, cmax, bh * 0.86f) > MAX_BAR_ROWS)
+	{
+		title = fmt::format("{}  {}/{}", title, done ? moves : progress, moves);
+		ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, title.c_str());
+		cmax = std::max(x1 - ts.x - bh * 0.9f, x0 + w * 0.5f);
+	}
+	u32 shown_progress = progress;
+	const std::vector<Step> shown = WindowSteps(ch.steps, cx0, cmax, bh * 0.86f, &shown_progress);
+	const int rows = ComboRows(shown, cx0, cmax, bh * 0.86f);
 	dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, top + bh * static_cast<float>(rows)), IM_COL32(0, 0, 0, 255));
-	DrawCombo(dl, cx0, cy, bh * 0.86f, ch.steps, progress, done, cmax, bh);
+	DrawCombo(dl, cx0, cy, bh * 0.86f, shown, shown_progress, done, cmax, bh);
 	const float tx = std::max(cmax + bh * 0.5f, x1 - ts.x - bh * 0.4f);
 	dl->AddText(font, fs, ImVec2(tx, cy - ts.y * 0.5f), done ? IM_COL32(120, 230, 120, 255) : IM_COL32(200, 162, 74, 255),
 		title.c_str());

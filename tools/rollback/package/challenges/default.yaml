@@ -6,7 +6,8 @@
 #          button: A (weak), B (medium), C (strong)          examples: 5B, 2C, 236A, j.C
 #   id:    the move ID the game checks. It can be left out for moves that are the same for every
 #          character (5B, 5C, 2B, 2C, 236A, 236B); other moves need it.
-# A challenge has 1 to 24 steps. Put your own files (*.yaml) next to this one; all are read.
+# Extra notation between moves, shown but not checked: jc, djc, sj, ff, tkc (tiger knee cancel).
+# A challenge has 1 to 999 moves. Put your own files (*.yaml) next to this one; all are read.
 #
 # Characters: Saber, Rin, Shirou, Archer, Lancer, Caster, Assassin, Rider, Berserker, Gilgamesh, Kirei,
 # Kuzuki, Bazett, Luviagelita, Leysritt, Sakura, Saber Alter
