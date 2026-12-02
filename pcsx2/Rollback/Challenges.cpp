@@ -749,9 +749,10 @@ namespace Challenges
 	// Not detectable: a move that repeats while all 24 entries already hold that same move (nothing changes).
 	// A move enters the history when it starts, hit or not (measured: 214B's projectile hits 33 frames later, a
 	// 5-hit 623A is one entry). So a move only counts once a hit of the combo follows it: the combo's hit counter
-	// (fighter + 0x2454) goes up after the move started. That leaves out moves that whiff inside a combo, and the
-	// last move of a challenge must connect before it clears. A projectile still counts when it hits after the
-	// next move started (any hit after the start confirms all moves up to it).
+	// (fighter + 0x2454) changes while the move is in the history (also in the frame it appears: a trap enters
+	// when it goes off). That leaves out moves that whiff inside a combo, and the last move of a challenge must
+	// connect before it clears. A projectile still counts when it hits after the next move started (a hit
+	// confirms all moves up to it).
 	static std::array<u32, HISTORY_SLOTS> s_trk_prev = [] {  // history seen in the last frame
 		std::array<u32, HISTORY_SLOTS> a;
 		a.fill(0xffffffffu);
@@ -761,6 +762,7 @@ namespace Challenges
 	static std::vector<u32> s_started;                 // moves of the combo in progress that started, oldest first
 	static size_t s_confirmed = 0;                     // leading moves of s_started that a hit followed
 	static s32 s_trk_hits = INT32_MAX;                 // combo hit counter in the last frame (MAX = not read yet)
+	static std::array<u32, HISTORY_SLOTS> s_trk_logged = {}; // history at the last diagnosis line
 	static std::vector<u32> s_combo;                   // the combo in progress: the confirmed moves, oldest first
 	static std::vector<u32> s_check_ids;               // the installed challenge's moves
 	static std::atomic<u32> s_progress{0};             // leading moves of the challenge done (for the bar)
@@ -800,7 +802,7 @@ namespace Challenges
 		};
 		const size_t n = valid_count(h);
 		const size_t pn = valid_count(s_trk_prev);
-		size_t kept = s_started.size(); // moves that were there before this frame (a hit now can only be theirs)
+		size_t kept = s_started.size(); // confirmed moves that are still in the combo after this frame
 		auto push_newest = [&](size_t count) {
 			for (size_t j = count; j-- > 0;)
 				s_started.push_back(h[j]);
@@ -853,11 +855,23 @@ namespace Challenges
 		}
 		s_trk_prev = h;
 
-		// A hit of the combo confirms every move that started before this frame.
+		// A hit of the combo confirms every move up to now, also one that appeared in this frame: a trap (Caster's
+		// 22C) enters the history when it goes off, in the same frame as its hit. Any change of the counter to a
+		// value above 0 is a hit (not only a rise: should the game restart the count inside a combo, the hit
+		// still counts).
 		s_confirmed = std::min(s_confirmed, kept);
 		const s32 hits = fighter ? static_cast<s32>(memRead32(fighter + FIGHTER_COMBO_HITS)) : 0;
-		if (hits > s_trk_hits)
-			s_confirmed = kept;
+		const bool hit = (s_trk_hits != INT32_MAX && hits > 0 && hits != s_trk_hits);
+		if (hit)
+			s_confirmed = s_started.size();
+		// Diagnosis (challenge running): every change of the history or the counter, for the emulog.
+		if (!s_check_ids.empty() && (h != s_trk_logged || hits != s_trk_hits))
+		{
+			Console.WriteLn(fmt::format("Challenge: track h={} {} {} {} hits={}{} started={} confirmed={}",
+				static_cast<s32>(h[0]), static_cast<s32>(h[1]), static_cast<s32>(h[2]), static_cast<s32>(h[3]), hits,
+				hit ? " HIT" : "", s_started.size(), s_confirmed));
+			s_trk_logged = h;
+		}
 		s_trk_hits = hits;
 		if (s_started.size() > MAX_CHALLENGE_STEPS + HISTORY_SLOTS)
 		{
