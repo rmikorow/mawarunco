@@ -106,6 +106,7 @@ namespace Challenges
 	static constexpr u32 FIGHTER_X = 0x460;          // position (float x, y)
 	static constexpr u32 FIGHTER_HISTORY = 0x560;    // hit history: 24 move IDs, newest first, -1 = empty
 	static constexpr u32 HISTORY_SLOTS = 24;
+	static constexpr u32 FIGHTER_COMBO_HITS = 0x2454; // hits of the attacker's current combo, 0 = none (max 999)
 	static constexpr u32 NEVER_MATCHES = 0xffff;
 	static constexpr u32 P1_FIGHTER = 0x5240b4;      // pointer to player 1's fighter
 	static constexpr u32 MISSION_STATE = 0x51d9a8;   // bit 2: the mission no longer counts successes
@@ -746,13 +747,21 @@ namespace Challenges
 	// follows it every frame and keeps the whole combo, so a challenge can be longer than 24 moves. The game itself
 	// gets a step that never matches and Mawarunco checks the combo (CheckClear). CPU thread.
 	// Not detectable: a move that repeats while all 24 entries already hold that same move (nothing changes).
+	// A move enters the history when it starts, hit or not (measured: 214B's projectile hits 33 frames later, a
+	// 5-hit 623A is one entry). So a move only counts once a hit of the combo follows it: the combo's hit counter
+	// (fighter + 0x2454) goes up after the move started. That leaves out moves that whiff inside a combo, and the
+	// last move of a challenge must connect before it clears. A projectile still counts when it hits after the
+	// next move started (any hit after the start confirms all moves up to it).
 	static std::array<u32, HISTORY_SLOTS> s_trk_prev = [] {  // history seen in the last frame
 		std::array<u32, HISTORY_SLOTS> a;
 		a.fill(0xffffffffu);
 		return a;
 	}();
 	static u32 s_trk_fighter = 0;
-	static std::vector<u32> s_combo;                   // move IDs of the combo in progress, oldest first
+	static std::vector<u32> s_started;                 // moves of the combo in progress that started, oldest first
+	static size_t s_confirmed = 0;                     // leading moves of s_started that a hit followed
+	static s32 s_trk_hits = INT32_MAX;                 // combo hit counter in the last frame (MAX = not read yet)
+	static std::vector<u32> s_combo;                   // the combo in progress: the confirmed moves, oldest first
 	static std::vector<u32> s_check_ids;               // the installed challenge's moves
 	static std::atomic<u32> s_progress{0};             // leading moves of the challenge done (for the bar)
 
@@ -760,6 +769,9 @@ namespace Challenges
 	{
 		s_trk_prev.fill(0xffffffffu);
 		s_trk_fighter = 0;
+		s_started.clear();
+		s_confirmed = 0;
+		s_trk_hits = INT32_MAX;
 		s_combo.clear();
 		s_progress.store(0, std::memory_order_relaxed);
 	}
@@ -788,13 +800,15 @@ namespace Challenges
 		};
 		const size_t n = valid_count(h);
 		const size_t pn = valid_count(s_trk_prev);
+		size_t kept = s_started.size(); // moves that were there before this frame (a hit now can only be theirs)
 		auto push_newest = [&](size_t count) {
 			for (size_t j = count; j-- > 0;)
-				s_combo.push_back(h[j]);
+				s_started.push_back(h[j]);
 		};
 		if (n == 0)
 		{
-			s_combo.clear();
+			s_started.clear();
+			kept = 0;
 		}
 		else if (h != s_trk_prev)
 		{
@@ -817,27 +831,42 @@ namespace Challenges
 			else if (n == pn && std::equal(h.begin() + 1, h.begin() + n, s_trk_prev.begin() + 1))
 			{
 				// The newest entry changed in place.
-				if (s_combo.empty())
-					s_combo.push_back(h[0]);
+				if (s_started.empty())
+					s_started.push_back(h[0]);
 				else
-					s_combo.back() = h[0];
+					s_started.back() = h[0];
 			}
 			else if (n < pn)
 			{
 				// Cleared and a new combo started in the same frame.
-				s_combo.clear();
+				s_started.clear();
+				kept = 0;
 				push_newest(n);
 			}
 			else
 			{
 				// Anything else: keep what fell out of the history before, take the history as it is now.
-				s_combo.resize(s_combo.size() >= pn ? s_combo.size() - pn : 0);
+				s_started.resize(s_started.size() >= pn ? s_started.size() - pn : 0);
+				kept = s_started.size();
 				push_newest(n);
 			}
-			if (s_combo.size() > MAX_CHALLENGE_STEPS + HISTORY_SLOTS)
-				s_combo.erase(s_combo.begin(), s_combo.begin() + (s_combo.size() - MAX_CHALLENGE_STEPS));
 		}
 		s_trk_prev = h;
+
+		// A hit of the combo confirms every move that started before this frame.
+		s_confirmed = std::min(s_confirmed, kept);
+		const s32 hits = fighter ? static_cast<s32>(memRead32(fighter + FIGHTER_COMBO_HITS)) : 0;
+		if (hits > s_trk_hits)
+			s_confirmed = kept;
+		s_trk_hits = hits;
+		if (s_started.size() > MAX_CHALLENGE_STEPS + HISTORY_SLOTS)
+		{
+			const size_t drop = s_started.size() - MAX_CHALLENGE_STEPS;
+			s_started.erase(s_started.begin(), s_started.begin() + drop);
+			s_confirmed -= std::min(s_confirmed, drop);
+		}
+		if (s_combo.size() != s_confirmed || !std::equal(s_combo.begin(), s_combo.end(), s_started.begin()))
+			s_combo.assign(s_started.begin(), s_started.begin() + s_confirmed);
 
 		u32 progress = 0;
 		while (progress < s_combo.size() && progress < s_check_ids.size() && s_combo[progress] == s_check_ids[progress])
