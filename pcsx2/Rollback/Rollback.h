@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "common/Pcsx2Defs.h"
+
 #include "SaveState.h"
 #include "SIO/Pad/PadTypes.h"
 
