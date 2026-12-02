@@ -178,6 +178,7 @@ characters:
     - {id: 166, input: 623A}
     - {id: 167, input: 623B}
     - {id: 168, input: 623C}
+    - {id: 169, input: 22C}
     - {id: 192, input: 236236A}
     - {id: 197, input: 236236B}
   Assassin:
