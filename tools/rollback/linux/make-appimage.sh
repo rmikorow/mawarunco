@@ -15,7 +15,7 @@
 # Output: dist/Mawarunco-v<version>-x86_64.AppImage in this clone.
 set -euo pipefail
 
-SRC=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
+SRC=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../../..")
 WIN=${1:-/mnt/f/Projekte/pcsx2-fork}
 DEPS=${DEPS:-$HOME/deps}
 BUILD="$SRC/build-linux"
