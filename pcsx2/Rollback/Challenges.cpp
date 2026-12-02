@@ -780,14 +780,14 @@ namespace Challenges
 
 	static void TrackCombo()
 	{
+		// The pointer is 0 for single frames during some moves (seen in Caster's 623A, the opponent frozen): such a
+		// frame is skipped, not taken as an empty history (that dropped the whole combo).
 		const u32 fighter = memRead32(P1_FIGHTER);
+		if (!fighter)
+			return;
 		std::array<u32, HISTORY_SLOTS> h;
-		h.fill(0xffffffffu);
-		if (fighter)
-		{
-			for (u32 i = 0; i < HISTORY_SLOTS; i++)
-				h[i] = memRead32(fighter + FIGHTER_HISTORY + i * 4);
-		}
+		for (u32 i = 0; i < HISTORY_SLOTS; i++)
+			h[i] = memRead32(fighter + FIGHTER_HISTORY + i * 4);
 		if (fighter != s_trk_fighter)
 		{
 			ResetTracking();
@@ -860,16 +860,16 @@ namespace Challenges
 		// value above 0 is a hit (not only a rise: should the game restart the count inside a combo, the hit
 		// still counts).
 		s_confirmed = std::min(s_confirmed, kept);
-		const s32 hits = fighter ? static_cast<s32>(memRead32(fighter + FIGHTER_COMBO_HITS)) : 0;
+		const s32 hits = static_cast<s32>(memRead32(fighter + FIGHTER_COMBO_HITS));
 		const bool hit = (s_trk_hits != INT32_MAX && hits > 0 && hits != s_trk_hits);
 		if (hit)
 			s_confirmed = s_started.size();
 		// Diagnosis (challenge running): every change of the history or the counter, for the emulog.
 		if (!s_check_ids.empty() && (h != s_trk_logged || hits != s_trk_hits))
 		{
-			Console.WriteLn(fmt::format("Challenge: track h={} {} {} {} hits={}{} started={} confirmed={}",
+			Console.WriteLn(fmt::format("Challenge: track h={} {} {} {} hits={}{} started={} confirmed={} p1={:08x}",
 				static_cast<s32>(h[0]), static_cast<s32>(h[1]), static_cast<s32>(h[2]), static_cast<s32>(h[3]), hits,
-				hit ? " HIT" : "", s_started.size(), s_confirmed));
+				hit ? " HIT" : "", s_started.size(), s_confirmed, fighter));
 			s_trk_logged = h;
 		}
 		s_trk_hits = hits;
