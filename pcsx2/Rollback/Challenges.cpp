@@ -108,7 +108,6 @@ namespace Challenges
 	static constexpr u32 HISTORY_SLOTS = 24;
 	static constexpr u32 FIGHTER_COMBO_HITS = 0x2454; // hits of the attacker's current combo, 0 = none (max 999)
 	static constexpr u32 NEVER_MATCHES = 0xffff;
-	static constexpr u32 P1_FIGHTER = 0x5240b4;      // pointer to player 1's fighter
 	static constexpr u32 MISSION_STATE = 0x51d9a8;   // bit 2: the mission no longer counts successes
 	static constexpr u32 SUCCESS_COUNT = 0x51d9c0;   // successes of the mission
 	static bool s_recording = false;
@@ -780,9 +779,15 @@ namespace Challenges
 
 	static void TrackCombo()
 	{
-		// The pointer is 0 for single frames during some moves (seen in Caster's 623A, the opponent frozen): such a
-		// frame is skipped, not taken as an empty history (that dropped the whole combo).
-		const u32 fighter = memRead32(P1_FIGHTER);
+		// Player 1's fighter from the fighter slots (port 0), as the move log does. 0x5240b4 is not player 1: it
+		// points to other objects for some frames (Caster's 623A and 214B), which dropped the whole combo.
+		u32 fighter = 0;
+		for (u32 i = 0; i < 10 && !fighter; i++)
+		{
+			const u32 f = memRead32(FIGHTER_SLOTS + i * 8);
+			if (f && memRead32(f + 4) == 0)
+				fighter = f;
+		}
 		if (!fighter)
 			return;
 		std::array<u32, HISTORY_SLOTS> h;
