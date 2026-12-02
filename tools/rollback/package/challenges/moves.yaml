@@ -99,7 +99,7 @@ characters:
   Archer:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
-    - {id: 146, input: 5C}
+    - {id: 146, input: 5C, note: "6C and 5C are the same move"}
     - {id: 147, input: 2A}
     - {id: 148, input: 2B}
     - {id: 149, input: 2C, note: "3C and 2C are the same move"}
@@ -107,23 +107,23 @@ characters:
     - {id: 151, input: j.B}
     - {id: 152, input: j.C, note: "j.2C and j.C are the same move"}
     - {id: 224, input: 6AB, note: "throw"}
-    - {id: 158, input: 6B}
-    - {id: 159, input: 6C}
-    - {id: 171, input: 22C}
+    - {id: 157, input: 6B}
+    - {id: 169, input: 22C}
+    - {id: 173, input: j.22C}
     - {id: 160, input: 236A}
     - {id: 161, input: 236B}
     - {id: 162, input: 236C}
-    - {id: 172, input: 214A}
-    - {id: 173, input: 214B}
-    - {id: 174, input: 214C}
-    - {id: 163, input: 623A}
-    - {id: 164, input: 623B}
-    - {id: 165, input: 623C}
-    - {id: 169, input: 22A}
-    - {id: 170, input: 22B}
+    - {id: 163, input: 214A}
+    - {id: 164, input: 214B}
+    - {id: 165, input: 214C}
+    - {id: 166, input: 623A}
+    - {id: 167, input: 623B}
+    - {id: 168, input: 623C}
     - {id: 192, input: 236236A}
-    - {id: 202, input: 214214C}
-    - {id: 193, input: 236236B}
+    - {id: 197, input: 236236B}
+    - {id: 256, input: A, note: "after 236A"}
+    - {id: 257, input: A, note: "after 236B"}
+    - {id: 258, input: A, note: "after 236C"}
   Lancer:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}
@@ -160,7 +160,7 @@ characters:
   Caster:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
-    - {id: 146, input: 5C, note: "6C and 5C are the same move"}
+    - {id: 146, input: 5C}
     - {id: 147, input: 2A}
     - {id: 148, input: 2B}
     - {id: 149, input: 2C, note: "3C and 2C are the same move"}
@@ -168,19 +168,36 @@ characters:
     - {id: 151, input: j.B}
     - {id: 152, input: j.C, note: "j.2C and j.C are the same move"}
     - {id: 224, input: 6AB, note: "throw"}
-    - {id: 157, input: 6B}
+    - {id: 158, input: 6B}
+    - {id: 157, input: 6C}
+    - {id: 175, input: 22A}
+    - {id: 176, input: 22B}
+    - {id: 177, input: 22C}
     - {id: 160, input: 236A}
+    - {id: 163, input: j.236A}
     - {id: 161, input: 236B}
+    - {id: 164, input: j.236B}
     - {id: 162, input: 236C}
-    - {id: 163, input: 214A}
-    - {id: 164, input: 214B}
-    - {id: 165, input: 214C}
+    - {id: 165, input: j.236C}
+    - {id: 169, input: 214A}
+    - {id: 170, input: 214B}
+    - {id: 171, input: 214C}
+    - {id: 183, input: j.214A}
+    - {id: 184, input: j.214B}
+    - {id: 185, input: j.214C}
     - {id: 166, input: 623A}
+    - {id: 180, input: j.623A}
     - {id: 167, input: 623B}
+    - {id: 181, input: j.623B}
     - {id: 168, input: 623C}
-    - {id: 169, input: 22C}
+    - {id: 182, input: j.623C}
+    - {id: 173, input: 421A}
+    - {id: 178, input: 421B}
+    - {id: 179, input: 421C}
+    - {id: 174, input: j.421A}
     - {id: 192, input: 236236A}
-    - {id: 197, input: 236236B}
+    - {id: 195, input: 236236B}
+    - {id: 196, input: 236236C}
   Assassin:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -269,7 +286,7 @@ characters:
     - {id: 169, input: 22C}
   Gilgamesh:
     - {id: 144, input: 5A}
-    - {id: 145, input: 5B}
+    - {id: 145, input: 5B, note: "6B and 5B are the same move"}
     - {id: 146, input: 5C}
     - {id: 147, input: 2A}
     - {id: 148, input: 2B}
@@ -278,22 +295,17 @@ characters:
     - {id: 151, input: j.B}
     - {id: 152, input: j.C, note: "j.2C and j.C are the same move"}
     - {id: 224, input: 6AB, note: "throw"}
-    - {id: 158, input: 6B}
     - {id: 157, input: 6C}
     - {id: 160, input: 236A}
     - {id: 161, input: 236B}
     - {id: 162, input: 236C}
-    - {id: 163, input: j.236A}
-    - {id: 164, input: j.236B}
-    - {id: 165, input: j.236C}
-    - {id: 169, input: 214A}
-    - {id: 170, input: 214B}
-    - {id: 171, input: 214C}
-    - {id: 166, input: 623A}
-    - {id: 167, input: 623B}
-    - {id: 168, input: 623C}
+    - {id: 172, input: 214A}
+    - {id: 173, input: 214B}
+    - {id: 174, input: 214C}
+    - {id: 163, input: 623A}
+    - {id: 164, input: 623B}
+    - {id: 165, input: 623C}
     - {id: 192, input: 236236A}
-    - {id: 195, input: 236236B}
   Kirei:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}
@@ -375,8 +387,8 @@ characters:
     - {id: 192, input: 236236A}
   Luviagelita:
     - {id: 144, input: 5A}
-    - {id: 145, input: 5B, note: "6B and 5B are the same move"}
-    - {id: 146, input: 5C}
+    - {id: 145, input: 5B}
+    - {id: 146, input: 5C, note: "6C and 5C are the same move"}
     - {id: 147, input: 2A}
     - {id: 148, input: 2B}
     - {id: 149, input: 2C, note: "3C and 2C are the same move"}
@@ -384,17 +396,15 @@ characters:
     - {id: 151, input: j.B}
     - {id: 152, input: j.C, note: "j.2C and j.C are the same move"}
     - {id: 224, input: 6AB, note: "throw"}
-    - {id: 157, input: 6C}
+    - {id: 157, input: 6B}
     - {id: 160, input: 236A}
     - {id: 161, input: 236B}
     - {id: 162, input: 236C}
-    - {id: 172, input: 214A}
-    - {id: 173, input: 214B}
-    - {id: 174, input: 214C}
-    - {id: 163, input: 623A}
-    - {id: 164, input: 623B}
-    - {id: 165, input: 623C}
+    - {id: 169, input: 623A}
+    - {id: 170, input: 623B}
+    - {id: 171, input: 623C}
     - {id: 192, input: 236236A}
+    - {id: 194, input: 236236B}
   Leysritt:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
