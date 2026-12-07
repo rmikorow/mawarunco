@@ -80,8 +80,8 @@ private Q_SLOTS:
 	void reloadChallenges();
 	void onChallengeSelected();
 	void onStartChallenge();
-	/// Opens the challenge editor with the selected challenge (or a new one if none is selected / new = true).
-	void openChallengeEditor(bool new_challenge);
+	/// Opens the selected challenge in the editor, or a new one when none is selected.
+	void openChallengeEditor();
 	/// Starts a challenge in the game (challenge mode on the mission select screen); demo: plays its demo.
 	void startChallenge(const Challenges::Challenge& challenge, bool demo);
 

@@ -8,6 +8,9 @@
 
 #include <QtCore/QDataStream>
 #include <QtCore/QMimeData>
+#include <QtCore/QDir>
+#include <QtCore/QUrl>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QDrag>
 #include <QtGui/QFont>
 #include <QtGui/QFontMetrics>
@@ -152,7 +155,14 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 								 "QTabBar::tab { color: #cfc6b8; background: rgba(255, 255, 255, 12); border: 1px solid "
 								 "rgba(200, 162, 74, 70); padding: 6px 12px; margin-right: 3px; font-size: 12px; font-weight: 600; }"
 								 "QTabBar::tab:selected { color: #1a0c14; background: #c8a24a; border-color: #e0c27a; }"
-								 "QTabBar::tab:hover:!selected { background: rgba(200, 162, 74, 50); }"));
+								 "QTabBar::tab:hover:!selected { background: rgba(200, 162, 74, 50); }"
+								 // The combo: its steps look like the move buttons, left to right and top to bottom.
+								 "QListWidget#ComboSteps { background: rgba(0, 0, 0, 60); border: 1px solid rgba(200, 162, 74, 40); "
+								 "padding: 6px; outline: none; }"
+								 "QListWidget#ComboSteps::item { color: #cfc6b8; background: rgba(255, 255, 255, 12); border: 1px solid "
+								 "rgba(200, 162, 74, 70); padding: 6px 14px; margin: 3px; font-size: 13px; font-weight: 600; }"
+								 "QListWidget#ComboSteps::item:selected { color: #1a0c14; background: #c8a24a; border-color: #e0c27a; }"
+								 "QListWidget#ComboSteps::item:hover:!selected { background: rgba(200, 162, 74, 50); }"));
 
 	QVBoxLayout* root = new QVBoxLayout(this);
 	root->setContentsMargins(20, 16, 20, 14);
@@ -244,6 +254,11 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	right->addWidget(extras_hint);
 	right->addLayout(extras);
 	m_combo = new QListWidget(this);
+	m_combo->setObjectName(QStringLiteral("ComboSteps"));
+	m_combo->setFlow(QListView::LeftToRight);
+	m_combo->setWrapping(true);
+	m_combo->setResizeMode(QListView::Adjust);
+	m_combo->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_combo->setDragDropMode(QAbstractItemView::DragDrop);
 	m_combo->setDefaultDropAction(Qt::MoveAction);
 	m_combo->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -297,12 +312,15 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	m_demo = new QPushButton(tr("Play demo"), this);
 	m_demo->setToolTip(tr("Plays the inputs of the first clear of this challenge (saved when someone clears it). "
 						  "It does not count as cleared. START stops it."));
+	QPushButton* folder_button = new QPushButton(tr("Open folder"), this);
+	folder_button->setToolTip(tr("The challenges folder (the .yaml files)."));
 	QPushButton* close_button = new QPushButton(tr("Close"), this);
-	for (QPushButton* b : {new_button, save_button, m_delete, test_button, m_demo, close_button})
+	for (QPushButton* b : {new_button, save_button, m_delete, folder_button, test_button, m_demo, close_button})
 		b->setObjectName(QStringLiteral("Tab"));
 	actions->addWidget(new_button);
 	actions->addWidget(save_button);
 	actions->addWidget(m_delete);
+	actions->addWidget(folder_button);
 	actions->addStretch(1);
 	actions->addWidget(test_button);
 	actions->addWidget(m_demo);
@@ -346,6 +364,11 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	});
 	connect(m_demo, &QPushButton::clicked, this, [this]() { Q_EMIT demoRequested(current()); });
 	connect(close_button, &QPushButton::clicked, this, &QWidget::close);
+	connect(folder_button, &QPushButton::clicked, this, []() {
+		const QString folder = QString::fromStdString(Challenges::Folder());
+		QDir().mkpath(folder);
+		QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+	});
 
 	newChallenge(Challenges::Characters().front().name);
 }
@@ -543,7 +566,8 @@ void ChallengeEditor::updatePreview()
 	{
 		QListWidgetItem* item = m_combo->item(i);
 		const std::string input = item->data(ROLE_INPUT).toString().toStdString();
-		item->setText(QStringLiteral("%1.   %2").arg(i + 1).arg(InputText(input)));
+		item->setText(InputText(input));
+		item->setToolTip(tr("Step %1").arg(i + 1));
 		parts << InputText(input);
 	}
 	m_preview->setText(parts.isEmpty() ? tr("Empty combo.") : parts.join(QStringLiteral("  ›  ")));

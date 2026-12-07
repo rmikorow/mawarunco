@@ -593,18 +593,13 @@ RollbackLauncher::RollbackLauncher()
 	m_challenge_demo->setObjectName(QStringLiteral("Tab"));
 	m_challenge_demo->setEnabled(false);
 	ch_actions->addWidget(m_challenge_demo);
-	m_challenge_edit = new QPushButton(tr("Edit"), challenges_page);
+	m_challenge_edit = new QPushButton(tr("Open editor"), challenges_page);
 	m_challenge_edit->setObjectName(QStringLiteral("Tab"));
-	m_challenge_edit->setEnabled(false);
+	m_challenge_edit->setToolTip(tr("Opens the chosen challenge in the editor (or a new one)."));
 	ch_actions->addWidget(m_challenge_edit);
-	QPushButton* ch_editor = new QPushButton(tr("New in editor"), challenges_page);
-	ch_editor->setObjectName(QStringLiteral("Tab"));
-	ch_editor->setToolTip(tr("Build a new challenge from the character's moves."));
-	ch_actions->addWidget(ch_editor);
 	ch_actions->addStretch(1);
 	ch_right->addLayout(ch_actions);
-	connect(m_challenge_edit, &QPushButton::clicked, this, [this]() { openChallengeEditor(false); });
-	connect(ch_editor, &QPushButton::clicked, this, [this]() { openChallengeEditor(true); });
+	connect(m_challenge_edit, &QPushButton::clicked, this, &RollbackLauncher::openChallengeEditor);
 	connect(m_challenge_demo, &QPushButton::clicked, this, [this]() {
 		const QList<QTreeWidgetItem*> sel = m_challenge_list->selectedItems();
 		const int index = sel.isEmpty() ? -1 : sel.first()->data(0, Qt::UserRole).toInt();
@@ -619,19 +614,7 @@ RollbackLauncher::RollbackLauncher()
 	m_challenge_errors->setTextFormat(Qt::PlainText);
 	m_challenge_errors->setWordWrap(true);
 	ch_tools->addWidget(m_challenge_errors, 1);
-	QPushButton* ch_reload = new QPushButton(tr("Reload"), challenges_page);
-	ch_reload->setObjectName(QStringLiteral("Tab"));
-	ch_tools->addWidget(ch_reload);
-	QPushButton* ch_folder = new QPushButton(tr("Open folder"), challenges_page);
-	ch_folder->setObjectName(QStringLiteral("Tab"));
-	ch_tools->addWidget(ch_folder);
 	challenges->addLayout(ch_tools);
-	connect(ch_reload, &QPushButton::clicked, this, &RollbackLauncher::reloadChallenges);
-	connect(ch_folder, &QPushButton::clicked, this, []() {
-		const QString folder = QString::fromStdString(Challenges::Folder());
-		QDir().mkpath(folder);
-		QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
-	});
 	connect(m_challenge_list, &QTreeWidget::itemSelectionChanged, this, &RollbackLauncher::onChallengeSelected);
 	connect(m_challenge_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
 		if (item && item->data(0, Qt::UserRole).toInt() >= 0)
@@ -1224,7 +1207,6 @@ void RollbackLauncher::onChallengeSelected()
 	{
 		m_challenge_info->setText(QString());
 		m_challenge_start->setEnabled(false);
-		m_challenge_edit->setEnabled(false);
 		m_challenge_demo->setEnabled(false);
 		return;
 	}
@@ -1244,7 +1226,6 @@ void RollbackLauncher::onChallengeSelected()
 			.arg(c.steps.size())
 			.arg(QString::fromStdString(c.file).toHtmlEscaped()));
 	m_challenge_start->setEnabled(!QtHost::IsVMValid());
-	m_challenge_edit->setEnabled(true);
 	const bool demo = Challenges::HasDemo(c);
 	m_challenge_demo->setEnabled(demo && !QtHost::IsVMValid());
 	m_challenge_demo->setToolTip(demo ? tr("Watch a clear of this challenge (does not count as cleared; START stops it).") :
@@ -1293,12 +1274,14 @@ void RollbackLauncher::startChallenge(const Challenges::Challenge& challenge, bo
 		Challenges::ClearMode();
 }
 
-void RollbackLauncher::openChallengeEditor(bool new_challenge)
+void RollbackLauncher::openChallengeEditor()
 {
 	if (!m_challenge_editor)
 	{
 		m_challenge_editor = new ChallengeEditor(this);
 		connect(m_challenge_editor, &ChallengeEditor::challengesChanged, this, &RollbackLauncher::reloadChallenges);
+		// Files may also have been changed by hand (Open folder): read them again when the editor closes.
+		connect(m_challenge_editor, &QDialog::finished, this, &RollbackLauncher::reloadChallenges);
 		connect(m_challenge_editor, &ChallengeEditor::testRequested, this,
 			[this](const Challenges::Challenge& c) { startChallenge(c, false); });
 		connect(m_challenge_editor, &ChallengeEditor::demoRequested, this,
@@ -1306,12 +1289,11 @@ void RollbackLauncher::openChallengeEditor(bool new_challenge)
 	}
 	const QList<QTreeWidgetItem*> sel = m_challenge_list->selectedItems();
 	const int index = sel.isEmpty() ? -1 : sel.first()->data(0, Qt::UserRole).toInt();
-	if (!new_challenge && index >= 0 && index < static_cast<int>(m_challenges.size()))
+	if (index >= 0 && index < static_cast<int>(m_challenges.size()))
 		m_challenge_editor->openChallenge(m_challenges[static_cast<size_t>(index)]);
 	else
-		m_challenge_editor->newChallenge((index >= 0 && index < static_cast<int>(m_challenges.size())) ?
-											 m_challenges[static_cast<size_t>(index)].character :
-											 std::string(Challenges::Characters().front().name));
+		m_challenge_editor->newChallenge(sel.isEmpty() ? std::string(Challenges::Characters().front().name) :
+														 sel.first()->text(0).toStdString()); // a character's row
 	// Maximized: the move lists and the combo get the whole screen.
 	m_challenge_editor->showMaximized();
 	m_challenge_editor->raise();
