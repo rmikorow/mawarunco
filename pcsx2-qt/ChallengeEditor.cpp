@@ -6,6 +6,7 @@
 #include "common/Error.h"
 
 #include <QtGui/QFont>
+#include <QtGui/QFontMetrics>
 #include <QtGui/QKeySequence>
 #include <QtGui/QShortcut>
 #include <QtWidgets/QComboBox>
@@ -16,7 +17,9 @@
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSpinBox>
+#include <QtWidgets/QTabWidget>
 #include <QtWidgets/QVBoxLayout>
 
 namespace
@@ -70,7 +73,12 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	setObjectName(QStringLiteral("ChallengeEditor"));
 	setAttribute(Qt::WA_StyledBackground, true);
 	setStyleSheet(QStringLiteral("#ChallengeEditor { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0d0a10, "
-								 "stop:0.55 #1a0c14, stop:1 #330d18); } #ChallengeEditor QLabel { color: #e9e2d6; }"));
+								 "stop:0.55 #1a0c14, stop:1 #330d18); } #ChallengeEditor QLabel { color: #e9e2d6; }"
+								 "QTabWidget::pane { border: none; }"
+								 "QTabBar::tab { color: #cfc6b8; background: rgba(255, 255, 255, 12); border: 1px solid "
+								 "rgba(200, 162, 74, 70); padding: 6px 12px; margin-right: 3px; font-size: 12px; font-weight: 600; }"
+								 "QTabBar::tab:selected { color: #1a0c14; background: #c8a24a; border-color: #e0c27a; }"
+								 "QTabBar::tab:hover:!selected { background: rgba(200, 162, 74, 50); }"));
 
 	QVBoxLayout* root = new QVBoxLayout(this);
 	root->setContentsMargins(20, 16, 20, 14);
@@ -91,7 +99,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	head->addWidget(m_existing, 0, 3);
 	head->addWidget(new QLabel(tr("Name"), this), 1, 0);
 	m_name = new QLineEdit(this);
-	m_name->setMaxLength(40);
+	m_name->setMaxLength(100);
 	head->addWidget(m_name, 1, 1);
 	head->addWidget(new QLabel(tr("Difficulty"), this), 1, 2);
 	m_difficulty = new QComboBox(this);
@@ -107,17 +115,46 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	head->setColumnStretch(3, 1);
 	root->addLayout(head);
 
-	// ---- Palette and combo ----
+	// ---- Extras: notation shown on the bar between the hits, not checked by the game. Buttons above both lists,
+	// the same for every character and move tab. ----
+	QHBoxLayout* extras = new QHBoxLayout();
+	extras->setSpacing(8);
+	QLabel* extras_label = new QLabel(tr("EXTRAS  -  shown, not checked"), this);
+	extras_label->setObjectName(QStringLiteral("Section"));
+	extras->addWidget(extras_label);
+	extras->addSpacing(6);
+	for (const Challenges::MarkerInfo& m : Challenges::Markers())
+	{
+		const QString input = QString::fromUtf8(m.input);
+		QPushButton* b = new QPushButton(QStringLiteral("%1   %2").arg(input.toUpper(), tr(m.meaning)), this);
+		b->setObjectName(QStringLiteral("Tab"));
+		b->setCursor(Qt::PointingHandCursor);
+		b->setToolTip(tr("Adds \"%1\" to the combo (after the selected step, or at the end). Shown on the bar; the game "
+						 "cannot check it (no hit). It is dimmed when the next hit lands.")
+						  .arg(input));
+		connect(b, &QPushButton::clicked, this, [this, input]() {
+			// After the selected step, so a cancel can be put between two moves without dragging.
+			const QList<QListWidgetItem*> selected = m_combo->selectedItems();
+			const int row = selected.isEmpty() ? -1 : m_combo->row(selected.first()) + 1;
+			addStep(0u, input.toStdString(), (row > 0 && row < m_combo->count()) ? row : -1);
+			if (row > 0 && row < m_combo->count())
+				m_combo->setCurrentRow(row);
+		});
+		extras->addWidget(b);
+	}
+	extras->addStretch(1);
+	root->addLayout(extras);
+
+	// ---- Palette (one tab per kind of move) and combo ----
 	QHBoxLayout* body = new QHBoxLayout();
 	body->setSpacing(14);
 	QVBoxLayout* left = new QVBoxLayout();
 	QLabel* moves_label = new QLabel(tr("MOVES  -  click to add, or drag into the combo"), this);
 	moves_label->setObjectName(QStringLiteral("Section"));
 	left->addWidget(moves_label);
-	m_palette = new QListWidget(this);
-	m_palette->setDragDropMode(QAbstractItemView::DragOnly);
-	m_palette->setDefaultDropAction(Qt::CopyAction);
-	m_palette->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_palette = new QTabWidget(this);
+	m_palette->setDocumentMode(true);
+	m_palette->setUsesScrollButtons(true);
 	left->addWidget(m_palette, 1);
 	QHBoxLayout* manual = new QHBoxLayout();
 	m_manual_input = new QLineEdit(this);
@@ -167,15 +204,23 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	body->addLayout(right, 1);
 	root->addLayout(body, 1);
 
-	// ---- Preview, as the bar in the game ----
+	// ---- Preview, as the bar in the game: fixed height (three lines), scrolls for long combos ----
 	m_preview = new QLabel(this);
 	m_preview->setTextFormat(Qt::PlainText);
 	m_preview->setWordWrap(true);
+	m_preview->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+	m_preview->setContentsMargins(4, 2, 4, 2);
 	QFont preview_font = m_preview->font();
 	preview_font.setPixelSize(22);
 	m_preview->setFont(preview_font);
-	m_preview->setMinimumHeight(40);
-	root->addWidget(m_preview);
+	QScrollArea* preview_scroll = new QScrollArea(this);
+	preview_scroll->setObjectName(QStringLiteral("PageScroll"));
+	preview_scroll->setWidgetResizable(true);
+	preview_scroll->setFrameShape(QFrame::NoFrame);
+	preview_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	preview_scroll->setWidget(m_preview);
+	preview_scroll->setFixedHeight(QFontMetrics(preview_font).lineSpacing() * 3 + 12);
+	root->addWidget(preview_scroll);
 
 	// ---- Actions ----
 	QHBoxLayout* actions = new QHBoxLayout();
@@ -205,10 +250,6 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 
 	connect(m_character, &QComboBox::currentIndexChanged, this, &ChallengeEditor::onCharacterChanged);
 	connect(m_existing, &QComboBox::activated, this, &ChallengeEditor::onExistingChosen);
-	connect(m_palette, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-		if (item && (item->flags() & Qt::ItemIsEnabled) && item->data(ROLE_INPUT).isValid())
-			addStep(item->data(ROLE_ID).toUInt(), item->data(ROLE_INPUT).toString().toStdString());
-	});
 	connect(manual_add, &QPushButton::clicked, this, &ChallengeEditor::addManualStep);
 	connect(m_manual_input, &QLineEdit::returnPressed, this, &ChallengeEditor::addManualStep);
 	connect(remove_step, &QPushButton::clicked, this, &ChallengeEditor::removeSelectedStep);
@@ -325,62 +366,62 @@ void ChallengeEditor::onExistingChosen()
 
 void ChallengeEditor::fillPalette()
 {
-	m_palette->clear();
-	const std::vector<Challenges::MoveEntry> moves = Challenges::LoadMoves(m_character->currentText().toStdString());
-	// Extra notation (shown on the bar between the hits, not checked by the game).
+	// Keep the open tab when the character changes (if the new one has that kind of move).
+	const QString open_tab = (m_palette->count() > 0) ? m_palette->tabText(m_palette->currentIndex()) : QString();
+	while (m_palette->count() > 0)
 	{
-		QListWidgetItem* h = new QListWidgetItem(tr("EXTRAS  -  shown, not checked"), m_palette);
-		h->setFlags(Qt::NoItemFlags);
-		QFont f = h->font();
-		f.setBold(true);
-		h->setFont(f);
-		for (const Challenges::MarkerInfo& m : Challenges::Markers())
-		{
-			QListWidgetItem* item = new QListWidgetItem(
-				QStringLiteral("   %1    %2   -  %3").arg(InputText(m.input), QString::fromUtf8(m.input), tr(m.meaning)), m_palette);
-			item->setData(ROLE_ID, 0u);
-			item->setData(ROLE_INPUT, QString::fromUtf8(m.input));
-			item->setToolTip(tr("Shown on the bar; the game cannot check it (no hit). It is dimmed when the next hit lands."));
-			item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
-		}
+		QWidget* w = m_palette->widget(0);
+		m_palette->removeTab(0);
+		w->deleteLater();
 	}
+
+	auto make_list = [this](const QString& title) {
+		QListWidget* list = new QListWidget(m_palette);
+		list->setDragDropMode(QAbstractItemView::DragOnly);
+		list->setDefaultDropAction(Qt::CopyAction);
+		list->setSelectionMode(QAbstractItemView::SingleSelection);
+		connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+			if (item && (item->flags() & Qt::ItemIsEnabled) && item->data(ROLE_INPUT).isValid())
+				addStep(item->data(ROLE_ID).toUInt(), item->data(ROLE_INPUT).toString().toStdString());
+		});
+		m_palette->addTab(list, title);
+		return list;
+	};
+
+	const std::vector<Challenges::MoveEntry> moves = Challenges::LoadMoves(m_character->currentText().toStdString());
 	if (moves.empty())
 	{
 		QListWidgetItem* hint = new QListWidgetItem(tr("No moves measured for this character yet.\nRecord combos (mission select: "
 													   "Record) or use the move log (F7), or add steps by hand below."),
-			m_palette);
+			make_list(tr("MOVES")));
 		hint->setFlags(Qt::NoItemFlags);
 		return;
 	}
-	const char* group = nullptr;
-	for (const char* g : {"NORMALS", "COMMAND NORMALS", "SPECIALS", "FOLLOW-UPS", "SUPERS", "THROWS"})
+	for (const char* group : {"NORMALS", "COMMAND NORMALS", "SPECIALS", "FOLLOW-UPS", "SUPERS", "THROWS"})
 	{
-		group = g;
-		bool header = false;
+		QListWidget* list = nullptr;
 		for (const Challenges::MoveEntry& m : moves)
 		{
 			if (std::string_view(GroupOf(m.id)) != group)
 				continue;
-			if (!header)
-			{
-				header = true;
-				QListWidgetItem* h = new QListWidgetItem(QString::fromUtf8(group), m_palette);
-				h->setFlags(Qt::NoItemFlags);
-				QFont f = h->font();
-				f.setBold(true);
-				h->setFont(f);
-			}
+			if (!list)
+				list = make_list(tr(group));
 			QString text = QStringLiteral("   %1    %2").arg(InputText(m.input), QString::fromStdString(m.input));
 			if (!m.note.empty())
 				text += QStringLiteral("   -  %1").arg(QString::fromStdString(m.note));
 			if (m.unsure)
 				text += QStringLiteral("   (?)");
-			QListWidgetItem* item = new QListWidgetItem(text, m_palette);
+			QListWidgetItem* item = new QListWidgetItem(text, list);
 			item->setData(ROLE_ID, m.id);
 			item->setData(ROLE_INPUT, QString::fromStdString(m.input));
 			item->setToolTip(tr("Move ID %1%2").arg(m.id).arg(m.unsure ? tr(" (not confirmed yet)") : QString()));
 			item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
 		}
+	}
+	for (int i = 0; i < m_palette->count(); i++)
+	{
+		if (m_palette->tabText(i) == open_tab)
+			m_palette->setCurrentIndex(i);
 	}
 }
 

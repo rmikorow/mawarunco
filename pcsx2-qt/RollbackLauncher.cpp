@@ -1312,7 +1312,8 @@ void RollbackLauncher::openChallengeEditor(bool new_challenge)
 		m_challenge_editor->newChallenge((index >= 0 && index < static_cast<int>(m_challenges.size())) ?
 											 m_challenges[static_cast<size_t>(index)].character :
 											 std::string(Challenges::Characters().front().name));
-	m_challenge_editor->show();
+	// Maximized: the move lists and the combo get the whole screen.
+	m_challenge_editor->showMaximized();
 	m_challenge_editor->raise();
 	m_challenge_editor->activateWindow();
 }

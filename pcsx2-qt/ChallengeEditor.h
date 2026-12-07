@@ -16,6 +16,7 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QSpinBox;
+class QTabWidget;
 
 // Rollback fork: challenge editor, a window of the start window (not in the game). Pick a character, then build
 // the combo from the character's measured moves (challenges/moves.yaml): click a move to add it at the end, or
@@ -69,7 +70,7 @@ private:
 	QLineEdit* m_name = nullptr;
 	QLineEdit* m_description = nullptr;
 	QComboBox* m_difficulty = nullptr;
-	QListWidget* m_palette = nullptr;
+	QTabWidget* m_palette = nullptr; // one move list per kind of move
 	QListWidget* m_combo = nullptr;
 	QLineEdit* m_manual_input = nullptr;
 	QSpinBox* m_manual_id = nullptr;
