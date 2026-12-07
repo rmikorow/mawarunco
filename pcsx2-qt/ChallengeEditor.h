@@ -19,9 +19,9 @@ class QSpinBox;
 class QTabWidget;
 
 // Rollback fork: challenge editor, a window of the start window (not in the game). Pick a character, then build
-// the combo from the character's measured moves (challenges/moves.yaml): click a move to add it at the end, or
-// drag it to a place in the combo; drag steps to reorder them. Saves to the challenges folder, starts the
-// challenge in the game, or plays its demo.
+// the combo from the character's measured moves (challenges/moves.yaml), one tab of buttons per kind of move:
+// click a move to add it after the selected step, or drag it to a place in the combo; drag steps to reorder
+// them. Saves to the challenges folder, starts the challenge in the game, or plays its demo.
 class ChallengeEditor final : public QDialog
 {
 	Q_OBJECT
@@ -51,6 +51,8 @@ private:
 	void fillPalette();
 	void fillExisting();
 	void addStep(u32 id, const std::string& input, int row = -1);
+	/// Adds a step after the selected one (or at the end) and selects it.
+	void insertStep(u32 id, const std::string& input);
 	void addManualStep();
 	void updatePreview();
 	Challenges::Challenge current() const;

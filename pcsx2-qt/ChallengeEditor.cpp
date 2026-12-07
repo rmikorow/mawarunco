@@ -5,10 +5,15 @@
 
 #include "common/Error.h"
 
+#include <QtCore/QDataStream>
+#include <QtCore/QMimeData>
+#include <QtGui/QDrag>
 #include <QtGui/QFont>
 #include <QtGui/QFontMetrics>
 #include <QtGui/QKeySequence>
+#include <QtGui/QMouseEvent>
 #include <QtGui/QShortcut>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
@@ -42,9 +47,59 @@ namespace
 		if (id < 224)
 			return "SUPERS";
 		if (id < 256)
-			return "THROWS";
+			return "SYSTEM MECHANICS";
 		return "FOLLOW-UPS";
 	}
+
+	/// A move of the palette as a button: click adds it to the combo, or drag it to a place in the combo (the
+	/// drag carries the step like a dragged list item, so the combo list takes it as a drop).
+	class MoveButton final : public QPushButton
+	{
+	public:
+		MoveButton(const QString& text, u32 id, const QString& input, QWidget* parent)
+			: QPushButton(text, parent)
+			, m_id(id)
+			, m_input(input)
+		{
+		}
+
+	protected:
+		void mousePressEvent(QMouseEvent* event) override
+		{
+			if (event->button() == Qt::LeftButton)
+				m_press = event->position().toPoint();
+			QPushButton::mousePressEvent(event);
+		}
+
+		void mouseMoveEvent(QMouseEvent* event) override
+		{
+			if (!(event->buttons() & Qt::LeftButton) ||
+				(event->position().toPoint() - m_press).manhattanLength() < QApplication::startDragDistance())
+			{
+				QPushButton::mouseMoveEvent(event);
+				return;
+			}
+			setDown(false); // a drag, not a click
+			QByteArray data;
+			QDataStream stream(&data, QIODevice::WriteOnly);
+			QMap<int, QVariant> roles;
+			roles[Qt::DisplayRole] = text();
+			roles[ROLE_ID] = m_id;
+			roles[ROLE_INPUT] = m_input;
+			stream << 0 << 0 << roles; // row, column, item data: the format of QAbstractItemModel::mimeData
+			QMimeData* mime = new QMimeData();
+			mime->setData(QStringLiteral("application/x-qabstractitemmodeldatalist"), data);
+			QDrag* drag = new QDrag(this);
+			drag->setMimeData(mime);
+			drag->setPixmap(grab());
+			drag->exec(Qt::CopyAction);
+		}
+
+	private:
+		u32 m_id;
+		QString m_input;
+		QPoint m_press;
+	};
 } // namespace
 
 QString ChallengeEditor::InputText(const std::string& input)
@@ -130,14 +185,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 		b->setToolTip(tr("Adds \"%1\" to the combo (after the selected step, or at the end). Shown on the bar; the game "
 						 "cannot check it (no hit). It is dimmed when the next hit lands.")
 						  .arg(input));
-		connect(b, &QPushButton::clicked, this, [this, input]() {
-			// After the selected step, so a cancel can be put between two moves without dragging.
-			const QList<QListWidgetItem*> selected = m_combo->selectedItems();
-			const int row = selected.isEmpty() ? -1 : m_combo->row(selected.first()) + 1;
-			addStep(0u, input.toStdString(), (row > 0 && row < m_combo->count()) ? row : -1);
-			if (row > 0 && row < m_combo->count())
-				m_combo->setCurrentRow(row);
-		});
+		connect(b, &QPushButton::clicked, this, [this, input]() { insertStep(0u, input.toStdString()); });
 		extras->addWidget(b, extra_index / 4, extra_index % 4);
 		extra_index++;
 	}
@@ -146,7 +194,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	QHBoxLayout* body = new QHBoxLayout();
 	body->setSpacing(14);
 	QVBoxLayout* left = new QVBoxLayout();
-	QLabel* moves_label = new QLabel(tr("MOVES  -  click to add, or drag into the combo"), this);
+	QLabel* moves_label = new QLabel(tr("MOVES  -  click to add (after the selected step), or drag into the combo"), this);
 	moves_label->setObjectName(QStringLiteral("Section"));
 	left->addWidget(moves_label);
 	m_palette = new QTabWidget(this);
@@ -174,7 +222,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	QLabel* combo_label = new QLabel(tr("COMBO  -  drag steps to reorder"), this);
 	combo_label->setObjectName(QStringLiteral("Section"));
 	right->addWidget(combo_label);
-	QLabel* extras_hint = new QLabel(tr("Extras: shown on the bar, not checked by the game. Added after the selected step."), this);
+	QLabel* extras_hint = new QLabel(tr("Extras: shown on the bar, not checked by the game."), this);
 	extras_hint->setObjectName(QStringLiteral("Hint"));
 	right->addWidget(extras_hint);
 	right->addLayout(extras);
@@ -376,47 +424,66 @@ void ChallengeEditor::fillPalette()
 		w->deleteLater();
 	}
 
-	auto make_list = [this](const QString& title) {
-		QListWidget* list = new QListWidget(m_palette);
-		list->setDragDropMode(QAbstractItemView::DragOnly);
-		list->setDefaultDropAction(Qt::CopyAction);
-		list->setSelectionMode(QAbstractItemView::SingleSelection);
-		connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-			if (item && (item->flags() & Qt::ItemIsEnabled) && item->data(ROLE_INPUT).isValid())
-				addStep(item->data(ROLE_ID).toUInt(), item->data(ROLE_INPUT).toString().toStdString());
-		});
-		m_palette->addTab(list, title);
-		return list;
+	// One page per kind of move: a grid of buttons, scrolled if a character has many moves of that kind.
+	auto make_page = [this](const QString& title) {
+		QScrollArea* scroll = new QScrollArea(m_palette);
+		scroll->setObjectName(QStringLiteral("PageScroll"));
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+		QWidget* inner = new QWidget(scroll);
+		QGridLayout* grid = new QGridLayout(inner);
+		grid->setContentsMargins(0, 8, 6, 0);
+		grid->setHorizontalSpacing(6);
+		grid->setVerticalSpacing(6);
+		scroll->setWidget(inner);
+		m_palette->addTab(scroll, title);
+		return grid;
 	};
+	static constexpr int COLUMNS = 4;
 
 	const std::vector<Challenges::MoveEntry> moves = Challenges::LoadMoves(m_character->currentText().toStdString());
 	if (moves.empty())
 	{
-		QListWidgetItem* hint = new QListWidgetItem(tr("No moves measured for this character yet.\nRecord combos (mission select: "
-													   "Record) or use the move log (F7), or add steps by hand below."),
-			make_list(tr("MOVES")));
-		hint->setFlags(Qt::NoItemFlags);
+		QGridLayout* grid = make_page(tr("MOVES"));
+		QLabel* hint = new QLabel(tr("No moves measured for this character yet.\nRecord combos (mission select: Record) or use "
+									 "the move log (F7), or add steps by hand below."));
+		hint->setObjectName(QStringLiteral("Hint"));
+		grid->addWidget(hint, 0, 0);
+		grid->setRowStretch(1, 1);
 		return;
 	}
-	for (const char* group : {"NORMALS", "COMMAND NORMALS", "SPECIALS", "FOLLOW-UPS", "SUPERS", "THROWS"})
+	for (const char* group : {"NORMALS", "COMMAND NORMALS", "SPECIALS", "FOLLOW-UPS", "SUPERS", "SYSTEM MECHANICS"})
 	{
-		QListWidget* list = nullptr;
+		QGridLayout* grid = nullptr;
+		int index = 0;
 		for (const Challenges::MoveEntry& m : moves)
 		{
 			if (std::string_view(GroupOf(m.id)) != group)
 				continue;
-			if (!list)
-				list = make_list(tr(group));
-			QString text = QStringLiteral("   %1    %2").arg(InputText(m.input), QString::fromStdString(m.input));
-			if (!m.note.empty())
-				text += QStringLiteral("   -  %1").arg(QString::fromStdString(m.note));
+			if (!grid)
+				grid = make_page(tr(group));
+			const QString input = QString::fromStdString(m.input);
+			QString text = QStringLiteral("%1   %2").arg(InputText(m.input), input);
 			if (m.unsure)
-				text += QStringLiteral("   (?)");
-			QListWidgetItem* item = new QListWidgetItem(text, list);
-			item->setData(ROLE_ID, m.id);
-			item->setData(ROLE_INPUT, QString::fromStdString(m.input));
-			item->setToolTip(tr("Move ID %1%2").arg(m.id).arg(m.unsure ? tr(" (not confirmed yet)") : QString()));
-			item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+				text += QStringLiteral("  (?)");
+			MoveButton* b = new MoveButton(text, m.id, input, grid->parentWidget());
+			b->setObjectName(QStringLiteral("Tab"));
+			b->setCursor(Qt::PointingHandCursor);
+			QString tip = tr("Move ID %1%2").arg(m.id).arg(m.unsure ? tr(" (not confirmed yet)") : QString());
+			if (!m.note.empty())
+				tip += QStringLiteral("\n") + QString::fromStdString(m.note);
+			b->setToolTip(tip);
+			const u32 id = m.id;
+			connect(b, &QPushButton::clicked, this, [this, id, input]() { insertStep(id, input.toStdString()); });
+			grid->addWidget(b, index / COLUMNS, index % COLUMNS);
+			index++;
+		}
+		if (grid)
+		{
+			for (int c = 0; c < COLUMNS; c++)
+				grid->setColumnStretch(c, 1);
+			grid->setRowStretch(grid->rowCount(), 1);
 		}
 	}
 	for (int i = 0; i < m_palette->count(); i++)
@@ -439,6 +506,17 @@ void ChallengeEditor::addStep(u32 id, const std::string& input, int row)
 	updatePreview();
 }
 
+void ChallengeEditor::insertStep(u32 id, const std::string& input)
+{
+	// After the selected step (so a move or a cancel can go between two steps without dragging), else at the end.
+	// The new step becomes the selected one, so further clicks follow it in order.
+	const QList<QListWidgetItem*> selected = m_combo->selectedItems();
+	const int row = selected.isEmpty() ? m_combo->count() : m_combo->row(selected.first()) + 1;
+	addStep(id, input, (row < m_combo->count()) ? row : -1);
+	m_combo->setCurrentRow(std::min(row, m_combo->count() - 1));
+	m_combo->scrollToItem(m_combo->currentItem());
+}
+
 void ChallengeEditor::addManualStep()
 {
 	const std::string input = m_manual_input->text().trimmed().toStdString();
@@ -448,7 +526,7 @@ void ChallengeEditor::addManualStep()
 		setStatus(tr("'%1' is not numpad notation like 5B, 2C, 236A or j.C (or jc, djc, sj, ff, tkc, r, abc).").arg(QString::fromStdString(input)), true);
 		return;
 	}
-	addStep(n.marker.empty() ? static_cast<u32>(m_manual_id->value()) : 0u, input);
+	insertStep(n.marker.empty() ? static_cast<u32>(m_manual_id->value()) : 0u, input);
 	m_manual_input->clear();
 }
 
