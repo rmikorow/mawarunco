@@ -131,6 +131,50 @@ static int UpscaleForHeight(int height)
 	return std::max(1, (height + 479) / 480);
 }
 
+/// Name field of the player profile (settings page and first-start dialog): the game's font has upper-case
+/// letters, digits and a few signs only.
+static void SetupNameEdit(QLineEdit* edit)
+{
+	edit->setMaxLength(static_cast<int>(FucNames::MAX_LENGTH));
+	edit->setPlaceholderText(QObject::tr("YOUR NAME"));
+	edit->setToolTip(QObject::tr("Shown above your health bar and in the room list"));
+	edit->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z0-9 .!?-]*")), edit));
+	QObject::connect(edit, &QLineEdit::textEdited, edit, [edit](const QString& text) {
+		const int cursor = edit->cursorPosition();
+		edit->setText(text.toUpper());
+		edit->setCursorPosition(cursor);
+	});
+}
+
+/// Country box of the player profile: all ISO countries by name, "(not shown)" first, `wanted` selected.
+static void FillCountries(QComboBox* box, const QString& wanted)
+{
+	std::vector<std::pair<QString, QString>> countries; // name, code
+	for (int t = 1; t <= static_cast<int>(QLocale::LastTerritory); t++)
+	{
+		const QLocale::Territory territory = static_cast<QLocale::Territory>(t);
+		const QString code = QLocale::territoryToCode(territory);
+		if (code.size() == 2 && code.at(0).isUpper() && code.at(1).isUpper())
+			countries.emplace_back(QLocale::territoryToString(territory), code);
+	}
+	std::sort(countries.begin(), countries.end());
+	countries.erase(std::unique(countries.begin(), countries.end(),
+						[](const auto& a, const auto& b) { return a.second == b.second; }),
+		countries.end());
+	box->setToolTip(QObject::tr("Shown next to your name in the room list"));
+	box->addItem(QObject::tr("(not shown)"), QString());
+	for (const auto& [name, code] : countries)
+		box->addItem(QStringLiteral("%1  (%2)").arg(name, code), code);
+	box->setCurrentIndex(std::max(box->findData(wanted), 0));
+}
+
+/// The saved country; "auto" (never chosen) is the system region (no IP lookup).
+static QString SavedCountry()
+{
+	const std::string saved = Host::GetBaseStringSettingValue("Launcher", "Country", "auto");
+	return (saved == "auto") ? QLocale::territoryToCode(QLocale::system().territory()) : QString::fromStdString(saved);
+}
+
 bool RollbackLauncher::IsEnabled()
 {
 	return Host::GetBaseBoolSettingValue("UI", "RollbackLauncher", false);
@@ -354,9 +398,9 @@ RollbackLauncher::RollbackLauncher()
 	};
 
 	// ---- Page: online ------------------------------------------------------------------------------------
-	// Top: name and country. Middle: one list of open rooms (to play) and running matches (to spectate);
-	// double-click plays or spectates. Below: JOIN / SPECTATE for the selected entry and HOST for an own room
-	// with the host's delay and rollback. Bottom: the direct connection by IP address.
+	// Top: one list of open rooms (to play) and running matches (to spectate); double-click plays or spectates.
+	// Below: JOIN / SPECTATE for the selected entry, and on the right the host's delay and rollback with HOST for
+	// an own room. Bottom: the direct connection by IP address. Name and country are on the settings page.
 	QVBoxLayout* online = nullptr;
 	QFrame* online_page = make_page(tr("ONLINE  -  VS. 2P"), QString(), &online);
 	QScrollArea* online_scroll = new QScrollArea(this);
@@ -379,63 +423,7 @@ RollbackLauncher::RollbackLauncher()
 		return f;
 	};
 
-	// ---- You: name (shown above the health bar and in the room list) and country (room list) ----
-	QHBoxLayout* you = new QHBoxLayout();
-	you->setSpacing(10);
-	you->addWidget(new QLabel(tr("Name"), online_page));
-	m_player_name = new QLineEdit(online_page);
-	m_player_name->setMaxLength(static_cast<int>(FucNames::MAX_LENGTH));
-	m_player_name->setPlaceholderText(tr("YOUR NAME"));
-	m_player_name->setToolTip(tr("Shown above your health bar and in the room list"));
-	m_player_name->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z0-9 .!?-]*")), m_player_name));
-	m_player_name->setText(QString::fromStdString(FucNames::Sanitize(Host::GetBaseStringSettingValue(SECTION, "PlayerName", ""))));
-	connect(m_player_name, &QLineEdit::textEdited, this, [this](const QString& text) {
-		// The game's font has upper-case letters only.
-		const int cursor = m_player_name->cursorPosition();
-		m_player_name->setText(text.toUpper());
-		m_player_name->setCursorPosition(cursor);
-	});
-	you->addWidget(m_player_name, 1);
-	you->addSpacing(12);
-	you->addWidget(new QLabel(tr("Country"), online_page));
-	// Preselected from the Windows region (no IP lookup); the player may change or hide it.
-	m_country = new QComboBox(online_page);
-	m_country->setToolTip(tr("Shown next to your name in the room list"));
-	{
-		std::vector<std::pair<QString, QString>> countries; // name, code
-		for (int t = 1; t <= static_cast<int>(QLocale::LastTerritory); t++)
-		{
-			const QLocale::Territory territory = static_cast<QLocale::Territory>(t);
-			const QString code = QLocale::territoryToCode(territory);
-			if (code.size() == 2 && code.at(0).isUpper() && code.at(1).isUpper())
-				countries.emplace_back(QLocale::territoryToString(territory), code);
-		}
-		std::sort(countries.begin(), countries.end());
-		countries.erase(std::unique(countries.begin(), countries.end(),
-							[](const auto& a, const auto& b) { return a.second == b.second; }),
-			countries.end());
-		m_country->addItem(tr("(not shown)"), QString());
-		for (const auto& [name, code] : countries)
-			m_country->addItem(QStringLiteral("%1  (%2)").arg(name, code), code);
-		const std::string saved = Host::GetBaseStringSettingValue(SECTION, "Country", "auto");
-		const QString wanted = (saved == "auto") ? QLocale::territoryToCode(QLocale::system().territory()) :
-		                                           QString::fromStdString(saved);
-		m_country->setCurrentIndex(std::max(m_country->findData(wanted), 0));
-	}
-	connect(m_country, &QComboBox::currentIndexChanged, this, [this]() {
-		Host::SetBaseStringSettingValue(SECTION, "Country", m_country->currentData().toString().toUtf8().constData());
-		Host::CommitBaseSettingChanges();
-	});
-	you->addWidget(m_country, 1);
-	you->addSpacing(12);
-	m_online_count = new QLabel(online_page);
-	m_online_count->setObjectName(QStringLiteral("Counter"));
-	m_online_count->setToolTip(tr("Players with Mawarunco open on the room list, waiting in a room or in a match"));
-	you->addWidget(m_online_count);
-	online->addLayout(you);
-	online->addWidget(make_rule(false));
-
-	// ---- Rooms and matches: one list ----
+	// ---- Rooms and matches: one list (name and country of the player are on the settings page) ----
 	m_room_list = new QTreeWidget(online_page);
 	m_room_list->setHeaderLabels({tr("HOST"), tr("COUNTRY"), tr("DELAY"), tr("ROLLBACK"), tr("PLAYERS"), tr("SPECTATORS")});
 	m_room_list->setRootIsDecorated(false);
@@ -455,6 +443,11 @@ RollbackLauncher::RollbackLauncher()
 	m_rooms_status->setObjectName(QStringLiteral("Hint"));
 	m_rooms_status->setTextFormat(Qt::PlainText);
 	rooms_status_row->addWidget(m_rooms_status, 1);
+	m_online_count = new QLabel(online_page);
+	m_online_count->setObjectName(QStringLiteral("Counter"));
+	m_online_count->setToolTip(tr("Players with Mawarunco open on the room list, waiting in a room or in a match"));
+	rooms_status_row->addWidget(m_online_count);
+	rooms_status_row->addSpacing(12);
 	QPushButton* rooms_refresh = new QPushButton(tr("Refresh"), online_page);
 	rooms_refresh->setObjectName(QStringLiteral("Tab"));
 	rooms_status_row->addWidget(rooms_refresh);
@@ -474,7 +467,7 @@ RollbackLauncher::RollbackLauncher()
 								  "is caught up first, then you watch live."));
 	m_watch_button->setEnabled(false);
 	actions->addWidget(m_watch_button);
-	actions->addSpacing(18);
+	actions->addStretch(1);
 	m_create_room_button = make_action(tr("HOST"));
 	m_create_room_button->setToolTip(tr("Open a room as player 1 with the delay and rollback next to it.\n"
 										"The room list shows your name, country and settings, never your IP address; the "
@@ -482,7 +475,6 @@ RollbackLauncher::RollbackLauncher()
 										"Rooms usually work without port forwarding; if the other player cannot connect, "
 										"forward UDP port %1 in your router.")
 										 .arg(port));
-	actions->addWidget(m_create_room_button);
 	// The host decides delay and rollback for both players (also for HOST in the direct connection).
 	QLabel* delay_label = new QLabel(tr("Delay"), online_page);
 	delay_label->setToolTip(tr("Input delay in frames for both players. 1 is recommended."));
@@ -503,13 +495,8 @@ RollbackLauncher::RollbackLauncher()
 		m_rollback_box->addItem(QString::number(i), i);
 	m_rollback_box->setCurrentIndex(m_rollback_box->findData(std::clamp(Host::GetBaseIntSettingValue(SECTION, "Rollback", DEFAULT_ROLLBACK), 1, MAX_ROLLBACK)));
 	actions->addWidget(m_rollback_box);
-	m_room_code = new QLineEdit(online_page);
-	m_room_code->setPlaceholderText(tr("Code (optional)"));
-	m_room_code->setToolTip(tr("A room code makes the room private: 4 to 16 letters or digits, only players who know "
-							   "it can join."));
-	m_room_code->setMaxLength(16);
-	m_room_code->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z0-9]*")), m_room_code));
-	actions->addWidget(m_room_code, 1);
+	actions->addSpacing(8);
+	actions->addWidget(m_create_room_button);
 	online->addLayout(actions);
 	online->addWidget(make_rule(false));
 
@@ -566,7 +553,6 @@ RollbackLauncher::RollbackLauncher()
 	connect(m_watch_button, &QPushButton::clicked, this, &RollbackLauncher::onWatchMatchClicked);
 	connect(m_watch_direct_button, &QPushButton::clicked, this, &RollbackLauncher::onWatchDirectClicked);
 	connect(m_create_room_button, &QPushButton::clicked, this, &RollbackLauncher::onCreateRoomClicked);
-	connect(m_room_code, &QLineEdit::returnPressed, this, &RollbackLauncher::onCreateRoomClicked);
 
 	// ---- Page: training ----------------------------------------------------------------------------------
 	QVBoxLayout* training = nullptr;
@@ -735,12 +721,63 @@ RollbackLauncher::RollbackLauncher()
 	connect(m_right_hold_timer, &QTimer::timeout, this, &RollbackLauncher::onRightHeld);
 	loadButtonLayout();
 
-	// ---- Page: display ------------------------------------------------------------------------------------
+	// ---- Page: settings (player profile and display) --------------------------------------------------------
 	QVBoxLayout* display = nullptr;
-	QFrame* display_page = make_page(tr("DISPLAY"),
-		tr("Resolution of the game picture (4:3, like the original). The game is rendered at least this sharp; "
-		   "in a window it gets exactly this size, in fullscreen it fills the screen height."),
-		&display);
+	QFrame* display_page = make_page(tr("SETTINGS"), QString(), &display);
+	auto make_settings_section = [display_page](const QString& text) {
+		QLabel* l = new QLabel(text, display_page);
+		l->setObjectName(QStringLiteral("Section"));
+		return l;
+	};
+	auto make_settings_hint = [display_page](const QString& text) {
+		QLabel* l = new QLabel(text, display_page);
+		l->setObjectName(QStringLiteral("Hint"));
+		l->setWordWrap(true);
+		return l;
+	};
+
+	// Player: name (above the health bar and in the room list) and country (room list), asked on the first start.
+	display->addWidget(make_settings_section(tr("PLAYER")));
+	QHBoxLayout* name_row = new QHBoxLayout();
+	name_row->setSpacing(0);
+	QLabel* name_label = new QLabel(tr("Name"), display_page);
+	name_label->setMinimumWidth(110);
+	name_row->addWidget(name_label);
+	m_player_name = new QLineEdit(display_page);
+	SetupNameEdit(m_player_name);
+	m_player_name->setText(QString::fromStdString(FucNames::Sanitize(Host::GetBaseStringSettingValue(SECTION, "PlayerName", ""))));
+	m_player_name->setMinimumWidth(260);
+	connect(m_player_name, &QLineEdit::editingFinished, this, [this]() {
+		const std::string name = FucNames::Sanitize(m_player_name->text().toStdString());
+		if (name.empty())
+			return; // keeps the last name; HOST / JOIN ask for one
+		Host::SetBaseStringSettingValue(SECTION, "PlayerName", name.c_str());
+		Host::CommitBaseSettingChanges();
+		FucNames::SetLocal(name);
+	});
+	name_row->addWidget(m_player_name);
+	name_row->addStretch(1);
+	display->addLayout(name_row);
+	QHBoxLayout* country_row = new QHBoxLayout();
+	country_row->setSpacing(0);
+	QLabel* country_label = new QLabel(tr("Country"), display_page);
+	country_label->setMinimumWidth(110);
+	country_row->addWidget(country_label);
+	m_country = new QComboBox(display_page);
+	FillCountries(m_country, SavedCountry());
+	m_country->setMinimumWidth(260);
+	connect(m_country, &QComboBox::currentIndexChanged, this, [this]() {
+		Host::SetBaseStringSettingValue(SECTION, "Country", m_country->currentData().toString().toUtf8().constData());
+		Host::CommitBaseSettingChanges();
+	});
+	country_row->addWidget(m_country);
+	country_row->addStretch(1);
+	display->addLayout(country_row);
+	display->addWidget(make_settings_hint(tr("Your name is shown above your health bar and in the room list, the "
+											 "country next to it in the room list.")));
+	display->addSpacing(10);
+
+	display->addWidget(make_settings_section(tr("DISPLAY")));
 	QHBoxLayout* res_row = new QHBoxLayout();
 	res_row->setSpacing(0);
 	QLabel* res_label = new QLabel(tr("Resolution"), display_page);
@@ -782,9 +819,12 @@ RollbackLauncher::RollbackLauncher()
 	mode_row->addStretch(1);
 	display->addLayout(mode_row);
 
-	m_display_info = new QLabel(display_page);
-	m_display_info->setObjectName(QStringLiteral("Hint"));
+	m_display_info = make_settings_hint(QString());
+	m_display_info->setWordWrap(false);
 	display->addWidget(m_display_info);
+	display->addWidget(make_settings_hint(tr("Resolution of the game picture (4:3, like the original). The game is "
+											 "rendered at least this sharp; in a window it gets exactly this size, in "
+											 "fullscreen it fills the screen height.")));
 	display->addStretch(1);
 	auto update_display_info = [this]() {
 		const auto [w, h] = RESOLUTIONS[static_cast<size_t>(m_resolution->currentData().toInt())];
@@ -805,7 +845,7 @@ RollbackLauncher::RollbackLauncher()
 	add_menu_entry(tr("TRAINING"), training_page);
 	add_menu_entry(tr("CHALLENGES"), challenges_page);
 	add_menu_entry(tr("BUTTON CONFIG"), buttons_page);
-	add_menu_entry(tr("DISPLAY"), display_page);
+	add_menu_entry(tr("SETTINGS"), display_page);
 	menu->addStretch(1);
 	QPushButton* menu_quit = add_menu_entry(tr("QUIT"), nullptr);
 	menu_quit->setCheckable(false);
@@ -901,10 +941,70 @@ RollbackLauncher::RollbackLauncher()
 
 	refreshStatus();
 
-	// Update check, once per start, a moment after the window is up ([Launcher] CheckForUpdates = false: never).
+	// A moment after the window is up: on the first start the player profile, then the update check, once per
+	// start ([Launcher] CheckForUpdates = false: never). One after the other, so the two dialogs never overlap.
 	m_update = std::make_unique<LauncherUpdate>(this);
-	if (Host::GetBaseBoolSettingValue(SECTION, "CheckForUpdates", true))
-		QTimer::singleShot(1500, this, &RollbackLauncher::checkForUpdate);
+	QTimer::singleShot(300, this, [this]() {
+		if (m_player_name->text().trimmed().isEmpty() && !QtHost::IsVMValid())
+			editPlayerProfile();
+		if (Host::GetBaseBoolSettingValue(SECTION, "CheckForUpdates", true))
+			QTimer::singleShot(1200, this, &RollbackLauncher::checkForUpdate);
+	});
+}
+
+bool RollbackLauncher::editPlayerProfile()
+{
+	QDialog dialog(this);
+	dialog.setObjectName(QStringLiteral("BugReport")); // same dark background
+	dialog.setWindowTitle(tr("Welcome to Mawarunco"));
+	dialog.setMinimumWidth(460);
+	QVBoxLayout* l = new QVBoxLayout(&dialog);
+	l->setSpacing(12);
+	l->setContentsMargins(22, 18, 22, 16);
+	QLabel* title = new QLabel(tr("WHO ARE YOU?"), &dialog);
+	title->setObjectName(QStringLiteral("PageTitle"));
+	l->addWidget(title);
+	QLabel* text = new QLabel(tr("Your name is shown above your health bar and in the room list, your country next to "
+								 "it in the room list. You can change both later under SETTINGS."),
+		&dialog);
+	text->setObjectName(QStringLiteral("Hint"));
+	text->setWordWrap(true);
+	l->addWidget(text);
+	QFormLayout* form = new QFormLayout();
+	form->setHorizontalSpacing(14);
+	form->setVerticalSpacing(10);
+	QLineEdit* name = new QLineEdit(&dialog);
+	SetupNameEdit(name);
+	name->setText(m_player_name->text());
+	form->addRow(tr("Name"), name);
+	QComboBox* country = new QComboBox(&dialog);
+	FillCountries(country, m_country->currentData().toString());
+	form->addRow(tr("Country"), country);
+	l->addLayout(form);
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+	QPushButton* ok = buttons->addButton(tr("Save"), QDialogButtonBox::AcceptRole);
+	ok->setDefault(true);
+	const auto update_ok = [name, ok]() { ok->setEnabled(!FucNames::Sanitize(name->text().toStdString()).empty()); };
+	connect(name, &QLineEdit::textChanged, &dialog, update_ok);
+	update_ok();
+	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	l->addWidget(buttons);
+	name->setFocus();
+	if (dialog.exec() != QDialog::Accepted)
+		return false;
+
+	const std::string saved = FucNames::Sanitize(name->text().toStdString());
+	if (saved.empty())
+		return false;
+	Host::SetBaseStringSettingValue(SECTION, "PlayerName", saved.c_str());
+	FucNames::SetLocal(saved);
+	m_player_name->setText(QString::fromStdString(saved));
+	// Also saves the country (the box writes it on change); written here too in case the index stays the same.
+	m_country->setCurrentIndex(std::max(m_country->findData(country->currentData()), 0));
+	Host::SetBaseStringSettingValue(SECTION, "Country", m_country->currentData().toString().toUtf8().constData());
+	Host::CommitBaseSettingChanges();
+	return true;
 }
 
 void RollbackLauncher::checkForUpdate()
@@ -1824,12 +1924,9 @@ void RollbackLauncher::refreshRooms()
 
 std::string RollbackLauncher::lobbyName()
 {
-	const std::string name = FucNames::Sanitize(m_player_name->text().toStdString());
-	if (name.empty())
-	{
-		QMessageBox::information(this, windowTitle(), tr("Please enter your name first. It is shown in the room list."));
-		m_player_name->setFocus();
-	}
+	std::string name = FucNames::Sanitize(m_player_name->text().toStdString());
+	if (name.empty() && editPlayerProfile())
+		name = FucNames::Sanitize(m_player_name->text().toStdString());
 	return name;
 }
 
@@ -1845,13 +1942,7 @@ void RollbackLauncher::onCreateRoomClicked()
 	const std::string name = lobbyName();
 	if (name.empty())
 		return;
-	const std::string code = m_room_code->text().trimmed().toStdString();
-	if (!code.empty() && (code.size() < 4 || code.size() > 16))
-	{
-		QMessageBox::information(this, windowTitle(), tr("A room code has 4 to 16 letters or digits."));
-		m_room_code->setFocus();
-		return;
-	}
+	const std::string code; // rooms are open to everyone (the lobby still knows codes)
 	const int port = Host::GetBaseIntSettingValue(SECTION, "Port", DEFAULT_PORT);
 	const int delay = selectedDelay();
 	const int rollback = selectedRollback();

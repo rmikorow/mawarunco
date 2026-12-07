@@ -94,8 +94,10 @@ private:
 	/// Saves the chosen delay and address, sets the BIOS and both controller ports, boots the game.
 	/// Returns false if the boot could not be started.
 	bool boot(const std::string& netplay_spec, const char* shortcut);
-	/// The player's name for the lobby, or empty after telling the player to enter one.
+	/// The player's name for the lobby; asks for it (profile dialog) if there is none. Empty if cancelled.
 	std::string lobbyName();
+	/// Dialog for name and country (first start, or HOST / JOIN without a name). True if a name was saved.
+	bool editPlayerProfile();
 	/// Removes the room this player hosts from the lobby (game ended, boot failed, program closes).
 	void closeOwnRoom();
 	/// Update from the start window: ask GitHub for a newer release, then download and install it.
@@ -130,9 +132,9 @@ private:
 	QComboBox* m_delay_box = nullptr;    // data = delay in frames (the host decides)
 	QComboBox* m_rollback_box = nullptr; // data = rollback depth in frames (the host decides)
 	QLineEdit* m_host_address = nullptr;
+	// Settings page: player profile and display.
 	QLineEdit* m_player_name = nullptr;
 	QComboBox* m_country = nullptr; // shown with an own room; data = ISO code, empty = not shown
-	// Display page.
 	QComboBox* m_resolution = nullptr;
 	QPushButton* m_mode_window = nullptr;
 	QPushButton* m_mode_fullscreen = nullptr;
@@ -147,7 +149,6 @@ private:
 	QCheckBox* m_show_ping = nullptr;
 	QTreeWidget* m_room_list = nullptr; // open rooms and running matches
 	QLabel* m_rooms_status = nullptr;
-	QLineEdit* m_room_code = nullptr;
 	QPushButton* m_create_room_button = nullptr;
 	QPushButton* m_join_room_button = nullptr;    // PLAY: join the selected open room
 	QPushButton* m_watch_button = nullptr;        // SPECTATE: watch the selected running match
