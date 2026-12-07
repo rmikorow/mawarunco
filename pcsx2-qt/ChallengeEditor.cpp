@@ -4,6 +4,7 @@
 #include "ChallengeEditor.h"
 
 #include "common/Error.h"
+#include "pcsx2/Host.h"
 
 #include <QtCore/QDataStream>
 #include <QtCore/QMimeData>
@@ -14,6 +15,7 @@
 #include <QtGui/QMouseEvent>
 #include <QtGui/QShortcut>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
@@ -23,7 +25,6 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
-#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QVBoxLayout>
 
@@ -102,7 +103,25 @@ namespace
 	};
 } // namespace
 
+bool ChallengeEditor::PictureNotation()
+{
+	return Host::GetBaseBoolSettingValue("Launcher", "ChallengePictures", true);
+}
+
 QString ChallengeEditor::InputText(const std::string& input)
+{
+	return PictureNotation() ? ArrowText(input) : NumpadText(input);
+}
+
+QString ChallengeEditor::NumpadText(const std::string& input)
+{
+	Challenges::Notation n;
+	if (Challenges::ParseInput(input, &n) && !n.marker.empty())
+		return QStringLiteral("[%1]").arg(QString::fromStdString(n.marker));
+	return QString::fromStdString(input);
+}
+
+QString ChallengeEditor::ArrowText(const std::string& input)
 {
 	Challenges::Notation n;
 	if (!Challenges::ParseInput(input, &n))
@@ -194,28 +213,26 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	QHBoxLayout* body = new QHBoxLayout();
 	body->setSpacing(14);
 	QVBoxLayout* left = new QVBoxLayout();
+	QHBoxLayout* moves_header = new QHBoxLayout();
 	QLabel* moves_label = new QLabel(tr("MOVES  -  click to add (after the selected step), or drag into the combo"), this);
 	moves_label->setObjectName(QStringLiteral("Section"));
-	left->addWidget(moves_label);
+	moves_header->addWidget(moves_label, 1);
+	QCheckBox* pictures = new QCheckBox(tr("Picture notation"), this);
+	pictures->setToolTip(tr("Arrows (%1) instead of numpad notation (236B), here and on the challenge page.").arg(ArrowText("236B")));
+	pictures->setChecked(PictureNotation());
+	connect(pictures, &QCheckBox::toggled, this, [this](bool on) {
+		Host::SetBaseBoolSettingValue("Launcher", "ChallengePictures", on);
+		Host::CommitBaseSettingChanges();
+		fillPalette();
+		updatePreview();
+		Q_EMIT challengesChanged(); // the start window shows the steps of the chosen challenge too
+	});
+	moves_header->addWidget(pictures);
+	left->addLayout(moves_header);
 	m_palette = new QTabWidget(this);
 	m_palette->setDocumentMode(true);
 	m_palette->setUsesScrollButtons(true);
 	left->addWidget(m_palette, 1);
-	QHBoxLayout* manual = new QHBoxLayout();
-	m_manual_input = new QLineEdit(this);
-	m_manual_input->setPlaceholderText(tr("Input, e.g. 236B"));
-	m_manual_input->setMaxLength(16);
-	manual->addWidget(m_manual_input, 1);
-	m_manual_id = new QSpinBox(this);
-	m_manual_id->setRange(1, 0xfffe);
-	m_manual_id->setValue(145);
-	m_manual_id->setPrefix(tr("ID "));
-	manual->addWidget(m_manual_id);
-	QPushButton* manual_add = new QPushButton(tr("Add"), this);
-	manual_add->setObjectName(QStringLiteral("Tab"));
-	manual_add->setToolTip(tr("A move that is not in the list: its notation and its move ID (from the move log, F7)."));
-	manual->addWidget(manual_add);
-	left->addLayout(manual);
 	body->addLayout(left, 1);
 
 	QVBoxLayout* right = new QVBoxLayout();
@@ -299,8 +316,6 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 
 	connect(m_character, &QComboBox::currentIndexChanged, this, &ChallengeEditor::onCharacterChanged);
 	connect(m_existing, &QComboBox::activated, this, &ChallengeEditor::onExistingChosen);
-	connect(manual_add, &QPushButton::clicked, this, &ChallengeEditor::addManualStep);
-	connect(m_manual_input, &QLineEdit::returnPressed, this, &ChallengeEditor::addManualStep);
 	connect(remove_step, &QPushButton::clicked, this, &ChallengeEditor::removeSelectedStep);
 	remove_step->setToolTip(tr("Del"));
 	// Del / Backspace remove the selected step; Ctrl+Z / Ctrl+Y undo and redo changes of the combo (in a text
@@ -447,7 +462,7 @@ void ChallengeEditor::fillPalette()
 	{
 		QGridLayout* grid = make_page(tr("MOVES"));
 		QLabel* hint = new QLabel(tr("No moves measured for this character yet.\nRecord combos (mission select: Record) or use "
-									 "the move log (F7), or add steps by hand below."));
+									 "the move log (F7)."));
 		hint->setObjectName(QStringLiteral("Hint"));
 		grid->addWidget(hint, 0, 0);
 		grid->setRowStretch(1, 1);
@@ -464,13 +479,16 @@ void ChallengeEditor::fillPalette()
 			if (!grid)
 				grid = make_page(tr(group));
 			const QString input = QString::fromStdString(m.input);
-			QString text = QStringLiteral("%1   %2").arg(InputText(m.input), input);
+			QString text = InputText(m.input);
 			if (m.unsure)
 				text += QStringLiteral("  (?)");
 			MoveButton* b = new MoveButton(text, m.id, input, grid->parentWidget());
 			b->setObjectName(QStringLiteral("Tab"));
 			b->setCursor(Qt::PointingHandCursor);
-			QString tip = tr("Move ID %1%2").arg(m.id).arg(m.unsure ? tr(" (not confirmed yet)") : QString());
+			// The other notation as tooltip, plus notes.
+			QString tip = PictureNotation() ? NumpadText(m.input) : ArrowText(m.input);
+			if (m.unsure)
+				tip += tr(" (not confirmed yet)");
 			if (!m.note.empty())
 				tip += QStringLiteral("\n") + QString::fromStdString(m.note);
 			b->setToolTip(tip);
@@ -517,19 +535,6 @@ void ChallengeEditor::insertStep(u32 id, const std::string& input)
 	m_combo->scrollToItem(m_combo->currentItem());
 }
 
-void ChallengeEditor::addManualStep()
-{
-	const std::string input = m_manual_input->text().trimmed().toStdString();
-	Challenges::Notation n;
-	if (!Challenges::ParseInput(input, &n))
-	{
-		setStatus(tr("'%1' is not numpad notation like 5B, 2C, 236A or j.C (or jc, djc, sj, ff, tkc, r, abc).").arg(QString::fromStdString(input)), true);
-		return;
-	}
-	insertStep(n.marker.empty() ? static_cast<u32>(m_manual_id->value()) : 0u, input);
-	m_manual_input->clear();
-}
-
 void ChallengeEditor::updatePreview()
 {
 	// Item texts (also for steps dropped from the palette, which arrive with the palette's text).
@@ -538,11 +543,7 @@ void ChallengeEditor::updatePreview()
 	{
 		QListWidgetItem* item = m_combo->item(i);
 		const std::string input = item->data(ROLE_INPUT).toString().toStdString();
-		const u32 id = item->data(ROLE_ID).toUInt();
-		item->setText(QStringLiteral("%1.   %2    %3    %4")
-						  .arg(i + 1)
-						  .arg(InputText(input), QString::fromStdString(input))
-						  .arg((id == 0) ? tr("(shown only)") : tr("(ID %1)").arg(id)));
+		item->setText(QStringLiteral("%1.   %2").arg(i + 1).arg(InputText(input)));
 		parts << InputText(input);
 	}
 	m_preview->setText(parts.isEmpty() ? tr("Empty combo.") : parts.join(QStringLiteral("  ›  ")));

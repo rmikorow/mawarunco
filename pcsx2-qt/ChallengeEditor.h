@@ -15,7 +15,6 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
-class QSpinBox;
 class QTabWidget;
 
 // Rollback fork: challenge editor, a window of the start window (not in the game). Pick a character, then build
@@ -34,8 +33,13 @@ public:
 	/// Starts a new, empty challenge for the character.
 	void newChallenge(const std::string& character);
 
-	/// Notation for display: numpad digits as arrows, then the button (A / B / C).
+	/// Notation for display, as the user chose (setting "ChallengePictures"): arrows or numpad notation.
 	static QString InputText(const std::string& input);
+	/// Numpad digits as arrows, then the button (A / B / C).
+	static QString ArrowText(const std::string& input);
+	/// Numpad notation (extras in brackets).
+	static QString NumpadText(const std::string& input);
+	static bool PictureNotation();
 
 Q_SIGNALS:
 	/// Start this challenge in the game (it does not have to be saved).
@@ -53,7 +57,6 @@ private:
 	void addStep(u32 id, const std::string& input, int row = -1);
 	/// Adds a step after the selected one (or at the end) and selects it.
 	void insertStep(u32 id, const std::string& input);
-	void addManualStep();
 	void updatePreview();
 	Challenges::Challenge current() const;
 	void save();
@@ -74,8 +77,6 @@ private:
 	QComboBox* m_difficulty = nullptr;
 	QTabWidget* m_palette = nullptr; // one move list per kind of move
 	QListWidget* m_combo = nullptr;
-	QLineEdit* m_manual_input = nullptr;
-	QSpinBox* m_manual_id = nullptr;
 	QLabel* m_preview = nullptr;
 	QLabel* m_status = nullptr;
 	QPushButton* m_delete = nullptr;
