@@ -109,6 +109,10 @@ namespace Challenges
 	/// The challenge given to SetMode starts by itself and plays its demo: the player's input is ignored (START
 	/// stops it) and the game cannot count it as cleared. UI thread, after SetMode.
 	void SetDemo(bool on);
+	/// Button test (editor): a step counts as soon as its move starts, hit or not, and a wrong move does not
+	/// break the run; the challenge never clears. For checking that the moves are recognised. UI thread, after
+	/// SetMode; ends with ClearMode.
+	void SetButtonTest(bool on);
 
 	/// Parsed notation for drawing.
 	struct Notation

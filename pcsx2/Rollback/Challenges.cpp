@@ -131,6 +131,7 @@ namespace Challenges
 	static bool s_demo_request = false;   // the start challenge of challenge mode plays its demo
 	static bool s_demo_auto = false;      // start it on the mission select screen without input
 	static bool s_demo_running = false;   // a demo plays in the mission
+	static std::atomic<bool> s_button_test{false}; // see SetButtonTest
 	static std::vector<u16> s_demo_frames; // CPU thread: P1 buttons per frame from the start of the fight
 	static size_t s_demo_pos = 0;
 	static constexpr size_t DEMO_TAIL = 90; // frames without input after the recording (the combo's end is seen)
@@ -519,6 +520,7 @@ void Challenges::ClearMode()
 	s_recording = false;
 	s_rec_live.clear();
 	s_demo_request = s_demo_auto = s_demo_running = false;
+	s_button_test.store(false, std::memory_order_relaxed);
 }
 
 void Challenges::StartRecording(const std::string& character)
@@ -768,6 +770,7 @@ namespace Challenges
 	static std::vector<u32> s_combo;                   // the combo in progress: the confirmed moves, oldest first
 	static std::vector<u32> s_check_ids;               // the installed challenge's moves
 	static std::atomic<u32> s_progress{0};             // leading moves of the challenge done (for the bar)
+	static u32 s_test_progress = 0;                    // button test: moves of the challenge seen so far
 
 	static void ResetTracking()
 	{
@@ -777,6 +780,7 @@ namespace Challenges
 		s_confirmed = 0;
 		s_trk_hits = INT32_MAX;
 		s_combo.clear();
+		s_test_progress = 0;
 		s_progress.store(0, std::memory_order_relaxed);
 	}
 
@@ -811,9 +815,13 @@ namespace Challenges
 		const size_t n = valid_count(h);
 		const size_t pn = valid_count(s_trk_prev);
 		size_t kept = s_started.size(); // confirmed moves that are still in the combo after this frame
+		std::vector<u32> fresh;         // moves that started in this frame, oldest first (button test)
 		auto push_newest = [&](size_t count) {
 			for (size_t j = count; j-- > 0;)
+			{
 				s_started.push_back(h[j]);
+				fresh.push_back(h[j]);
+			}
 		};
 		if (n == 0)
 		{
@@ -845,6 +853,7 @@ namespace Challenges
 					s_started.push_back(h[0]);
 				else
 					s_started.back() = h[0];
+				fresh.push_back(h[0]);
 			}
 			else if (n < pn)
 			{
@@ -859,6 +868,7 @@ namespace Challenges
 				s_started.resize(s_started.size() >= pn ? s_started.size() - pn : 0);
 				kept = s_started.size();
 				push_newest(n);
+				fresh.assign(1, h[0]); // only the newest is surely new
 			}
 		}
 		s_trk_prev = h;
@@ -890,6 +900,22 @@ namespace Challenges
 		if (s_combo.size() != s_confirmed || !std::equal(s_combo.begin(), s_combo.end(), s_started.begin()))
 			s_combo.assign(s_started.begin(), s_started.begin() + s_confirmed);
 
+		if (s_button_test.load(std::memory_order_relaxed))
+		{
+			// Each started move that is the next step advances; other moves are ignored. Done: the first step
+			// starts the run again.
+			for (const u32 id : fresh)
+			{
+				if (s_check_ids.empty())
+					break;
+				if (s_test_progress >= s_check_ids.size() && id == s_check_ids[0])
+					s_test_progress = 1;
+				else if (s_test_progress < s_check_ids.size() && id == s_check_ids[s_test_progress])
+					s_test_progress++;
+			}
+			s_progress.store(s_test_progress, std::memory_order_relaxed);
+			return;
+		}
 		u32 progress = 0;
 		while (progress < s_combo.size() && progress < s_check_ids.size() && s_combo[progress] == s_check_ids[progress])
 			progress++;
@@ -987,7 +1013,7 @@ namespace Challenges
 			std::unique_lock lock(s_mutex);
 			active = s_pending_set && s_installed && !s_recording;
 		}
-		if (!active || memRead32(COND0_CHECK) != COMBINATION_CHECK || (memRead32(COND0) & 3) != 0 ||
+		if (!active || s_button_test.load(std::memory_order_relaxed) || memRead32(COND0_CHECK) != COMBINATION_CHECK || (memRead32(COND0) & 3) != 0 ||
 			(memRead32(MISSION_STATE) & 2) != 0)
 			return;
 		// The whole combo (TrackCombo) must be exactly the challenge's moves.
@@ -1695,6 +1721,11 @@ bool Challenges::HasDemo(const Challenge& c)
 	return false;
 }
 
+void Challenges::SetButtonTest(bool on)
+{
+	s_button_test.store(on, std::memory_order_relaxed);
+}
+
 void Challenges::SetDemo(bool on)
 {
 	std::unique_lock lock(s_mutex);
@@ -2374,7 +2405,11 @@ void Challenges::DrawOverlay()
 	const float fs = bh * 0.55f;
 	// A combo longer than the bar's rows scrolls with the progress and shows "done / moves" in the title.
 	const u32 moves = static_cast<u32>(CheckedSteps(ch));
-	std::string title = demo ? fmt::format("DEMO  -  {}", ch.name) : done ? fmt::format("{}  -  CLEAR", ch.name) : ch.name;
+	const bool button_test = s_button_test.load(std::memory_order_relaxed);
+	const bool test_done = button_test && progress >= moves && moves > 0;
+	std::string title = demo ? fmt::format("DEMO  -  {}", ch.name) :
+						button_test ? fmt::format("BUTTON TEST  -  {}", test_done ? "ALL RECOGNISED" : ch.name.c_str()) :
+						done ? fmt::format("{}  -  CLEAR", ch.name) : ch.name;
 	const float cx0 = x0 + w * (12.0f / 827.0f);
 	ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, title.c_str());
 	float cmax = std::max(x1 - ts.x - bh * 0.9f, x0 + w * 0.5f);
@@ -2390,6 +2425,6 @@ void Challenges::DrawOverlay()
 	dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, top + bh * static_cast<float>(rows)), IM_COL32(0, 0, 0, 255));
 	DrawCombo(dl, cx0, cy, bh * 0.86f, shown, shown_progress, done, cmax, bh);
 	const float tx = std::max(cmax + bh * 0.5f, x1 - ts.x - bh * 0.4f);
-	dl->AddText(font, fs, ImVec2(tx, cy - ts.y * 0.5f), done ? IM_COL32(120, 230, 120, 255) : IM_COL32(200, 162, 74, 255),
+	dl->AddText(font, fs, ImVec2(tx, cy - ts.y * 0.5f), (done || test_done) ? IM_COL32(120, 230, 120, 255) : IM_COL32(200, 162, 74, 255),
 		title.c_str());
 }

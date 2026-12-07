@@ -42,8 +42,8 @@ public:
 	static bool PictureNotation();
 
 Q_SIGNALS:
-	/// Start this challenge in the game (it does not have to be saved).
-	void testRequested(const Challenges::Challenge& challenge);
+	/// Start this challenge in the game (it does not have to be saved); button_test: see Challenges::SetButtonTest.
+	void testRequested(const Challenges::Challenge& challenge, bool button_test);
 	/// Play the demo of this challenge in the game.
 	void demoRequested(const Challenges::Challenge& challenge);
 	/// A challenge file changed.

@@ -34,6 +34,8 @@
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QVBoxLayout>
 
+#include <algorithm>
+
 namespace
 {
 	enum Role
@@ -402,19 +404,23 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	QPushButton* save_button = new QPushButton(tr("Save"), this);
 	m_delete = new QPushButton(tr("Delete"), this);
 	QPushButton* test_button = new QPushButton(tr("Test in game"), this);
+	QPushButton* button_test = new QPushButton(tr("Button test"), this);
+	button_test->setToolTip(tr("Starts the challenge in the game; each step lights up as soon as its move comes out, "
+							   "hit or not. Wrong moves are ignored, it never clears. To check that the moves are recognised."));
 	m_demo = new QPushButton(tr("Play demo"), this);
 	m_demo->setToolTip(tr("Plays the inputs of the first clear of this challenge (saved when someone clears it). "
 						  "It does not count as cleared. START stops it."));
 	QPushButton* folder_button = new QPushButton(tr("Open folder"), this);
 	folder_button->setToolTip(tr("The challenges folder (the .yaml files)."));
 	QPushButton* close_button = new QPushButton(tr("Close"), this);
-	for (QPushButton* b : {new_button, save_button, m_delete, folder_button, test_button, m_demo, close_button})
+	for (QPushButton* b : {new_button, save_button, m_delete, folder_button, button_test, test_button, m_demo, close_button})
 		b->setObjectName(QStringLiteral("Tab"));
 	actions->addWidget(new_button);
 	actions->addWidget(save_button);
 	actions->addWidget(m_delete);
 	actions->addWidget(folder_button);
 	actions->addStretch(1);
+	actions->addWidget(button_test);
 	actions->addWidget(test_button);
 	actions->addWidget(m_demo);
 	actions->addWidget(close_button);
@@ -446,15 +452,19 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	connect(new_button, &QPushButton::clicked, this, [this]() { newChallenge(m_character->currentText().toStdString()); });
 	connect(save_button, &QPushButton::clicked, this, &ChallengeEditor::save);
 	connect(m_delete, &QPushButton::clicked, this, &ChallengeEditor::remove);
-	connect(test_button, &QPushButton::clicked, this, [this]() {
-		const Challenges::Challenge c = current();
-		if (c.steps.empty())
-		{
-			setStatus(tr("Add at least one step first."), true);
-			return;
-		}
-		Q_EMIT testRequested(c);
-	});
+	for (QPushButton* b : {test_button, button_test})
+	{
+		const bool is_button_test = (b == button_test);
+		connect(b, &QPushButton::clicked, this, [this, is_button_test]() {
+			const Challenges::Challenge c = current();
+			if (std::none_of(c.steps.begin(), c.steps.end(), [](const Challenges::Step& st) { return st.id != 0; }))
+			{
+				setStatus(tr("Add at least one move first."), true);
+				return;
+			}
+			Q_EMIT testRequested(c, is_button_test);
+		});
+	}
 	connect(m_demo, &QPushButton::clicked, this, [this]() { Q_EMIT demoRequested(current()); });
 	connect(close_button, &QPushButton::clicked, this, &QWidget::close);
 	connect(folder_button, &QPushButton::clicked, this, []() {

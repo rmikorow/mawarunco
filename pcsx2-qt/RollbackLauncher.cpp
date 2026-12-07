@@ -1243,7 +1243,7 @@ void RollbackLauncher::onStartChallenge()
 	startChallenge(m_challenges[static_cast<size_t>(index)], false);
 }
 
-void RollbackLauncher::startChallenge(const Challenges::Challenge& challenge, bool demo)
+void RollbackLauncher::startChallenge(const Challenges::Challenge& challenge, bool demo, bool button_test)
 {
 	if (QtHost::IsVMValid())
 	{
@@ -1270,6 +1270,7 @@ void RollbackLauncher::startChallenge(const Challenges::Challenge& challenge, bo
 	Challenges::SetMode(std::move(all), challenge);
 	if (demo)
 		Challenges::SetDemo(true);
+	Challenges::SetButtonTest(button_test);
 	if (!boot(std::string(), script.c_str()))
 		Challenges::ClearMode();
 }
@@ -1283,7 +1284,7 @@ void RollbackLauncher::openChallengeEditor()
 		// Files may also have been changed by hand (Open folder): read them again when the editor closes.
 		connect(m_challenge_editor, &QDialog::finished, this, &RollbackLauncher::reloadChallenges);
 		connect(m_challenge_editor, &ChallengeEditor::testRequested, this,
-			[this](const Challenges::Challenge& c) { startChallenge(c, false); });
+			[this](const Challenges::Challenge& c, bool button_test) { startChallenge(c, false, button_test); });
 		connect(m_challenge_editor, &ChallengeEditor::demoRequested, this,
 			[this](const Challenges::Challenge& c) { startChallenge(c, true); });
 	}

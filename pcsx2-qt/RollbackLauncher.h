@@ -83,7 +83,7 @@ private Q_SLOTS:
 	/// Opens the selected challenge in the editor, or a new one when none is selected.
 	void openChallengeEditor();
 	/// Starts a challenge in the game (challenge mode on the mission select screen); demo: plays its demo.
-	void startChallenge(const Challenges::Challenge& challenge, bool demo);
+	void startChallenge(const Challenges::Challenge& challenge, bool demo, bool button_test = false);
 
 private:
 	/// Finds BIOS and disc image and updates the status lines. Returns true if both are there.
