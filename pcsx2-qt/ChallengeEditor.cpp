@@ -16,6 +16,8 @@
 #include <QtGui/QFontMetrics>
 #include <QtGui/QKeySequence>
 #include <QtGui/QMouseEvent>
+#include <QtGui/QPainter>
+#include <QtGui/QPixmap>
 #include <QtGui/QShortcut>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
@@ -28,6 +30,7 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
+#include <QtWidgets/QStyledItemDelegate>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QVBoxLayout>
 
@@ -54,6 +57,97 @@ namespace
 			return "SYSTEM MECHANICS";
 		return "FOLLOW-UPS";
 	}
+
+	/// Colour of a kind of move (move buttons, tabs and combo steps); extras (ID 0) are grey.
+	QColor GroupColor(u32 id)
+	{
+		if (id == 0)
+			return QColor(0x9a, 0x90, 0x88);
+		const std::string_view group = GroupOf(id);
+		if (group == "NORMALS")
+			return QColor(0x5f, 0xa8, 0xe8); // blue
+		if (group == "COMMAND NORMALS")
+			return QColor(0x3f, 0xc4, 0xb0); // teal
+		if (group == "SPECIALS")
+			return QColor(0xe8, 0x9a, 0x3c); // orange
+		if (group == "FOLLOW-UPS")
+			return QColor(0xb8, 0xd0, 0x4a); // yellow green
+		if (group == "SUPERS")
+			return QColor(0xe8, 0x4a, 0x68); // red
+		return QColor(0xa8, 0x7c, 0xe0); // system mechanics: purple
+	}
+
+	/// Style of a button in a colour (border and tint), like the start window's buttons otherwise.
+	QString ColorButtonStyle(const QColor& c)
+	{
+		return QStringLiteral("QPushButton { color: #ece6dc; background: rgba(%1, %2, %3, 34); border: 1px solid rgba(%1, %2, %3, 180); "
+							  "padding: 6px 14px; font-size: 13px; font-weight: 600; }"
+							  "QPushButton:hover { background: rgba(%1, %2, %3, 80); }"
+							  "QPushButton:pressed { background: rgba(%1, %2, %3, 130); }")
+			.arg(c.red())
+			.arg(c.green())
+			.arg(c.blue());
+	}
+
+	/// A dot in a colour, for the tabs.
+	QIcon ColorDot(const QColor& c)
+	{
+		QPixmap pixmap(12, 12);
+		pixmap.fill(Qt::transparent);
+		QPainter painter(&pixmap);
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setPen(Qt::NoPen);
+		painter.setBrush(c);
+		painter.drawEllipse(1, 1, 10, 10);
+		return QIcon(pixmap);
+	}
+
+	/// Combo steps as tiles in the colour of their kind of move (selected: filled).
+	class StepDelegate final : public QStyledItemDelegate
+	{
+	public:
+		using QStyledItemDelegate::QStyledItemDelegate;
+
+		QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+		{
+			const QFontMetrics fm(TileFont(option.font));
+			return QSize(fm.horizontalAdvance(index.data(Qt::DisplayRole).toString()) + 2 * PADDING_X + 2 * MARGIN,
+				fm.height() + 2 * PADDING_Y + 2 * MARGIN);
+		}
+
+		void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+		{
+			const QColor c = GroupColor(index.data(ROLE_ID).toUInt());
+			const bool selected = option.state & QStyle::State_Selected;
+			const bool hover = option.state & QStyle::State_MouseOver;
+			const QRect r = option.rect.adjusted(MARGIN, MARGIN, -MARGIN - 1, -MARGIN - 1);
+			painter->save();
+			QColor fill = c;
+			fill.setAlpha(selected ? 255 : (hover ? 80 : 34));
+			QColor border = selected ? QColor(0xf3, 0xe7, 0xc4) : c;
+			if (!selected)
+				border.setAlpha(180);
+			painter->fillRect(r, fill);
+			painter->setPen(border);
+			painter->drawRect(r);
+			painter->setFont(TileFont(option.font));
+			painter->setPen(selected ? QColor(0x1a, 0x0c, 0x14) : QColor(0xec, 0xe6, 0xdc));
+			painter->drawText(r, Qt::AlignCenter, index.data(Qt::DisplayRole).toString());
+			painter->restore();
+		}
+
+	private:
+		static constexpr int MARGIN = 3;
+		static constexpr int PADDING_X = 14;
+		static constexpr int PADDING_Y = 6;
+
+		static QFont TileFont(QFont font)
+		{
+			font.setPixelSize(13);
+			font.setWeight(QFont::DemiBold);
+			return font;
+		}
+	};
 
 	/// A move of the palette as a button: click adds it to the combo, or drag it to a place in the combo (the
 	/// drag carries the step like a dragged list item, so the combo list takes it as a drop).
@@ -159,10 +253,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 								 // The combo: its steps look like the move buttons, left to right and top to bottom.
 								 "QListWidget#ComboSteps { background: rgba(0, 0, 0, 60); border: 1px solid rgba(200, 162, 74, 40); "
 								 "padding: 6px; outline: none; }"
-								 "QListWidget#ComboSteps::item { color: #cfc6b8; background: rgba(255, 255, 255, 12); border: 1px solid "
-								 "rgba(200, 162, 74, 70); padding: 6px 14px; margin: 3px; font-size: 13px; font-weight: 600; }"
-								 "QListWidget#ComboSteps::item:selected { color: #1a0c14; background: #c8a24a; border-color: #e0c27a; }"
-								 "QListWidget#ComboSteps::item:hover:!selected { background: rgba(200, 162, 74, 50); }"));
+								 ""));
 
 	QVBoxLayout* root = new QVBoxLayout(this);
 	root->setContentsMargins(20, 16, 20, 14);
@@ -209,7 +300,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	{
 		const QString input = QString::fromUtf8(m.input);
 		QPushButton* b = new QPushButton(QStringLiteral("%1   %2").arg(input.toUpper(), tr(m.meaning)), this);
-		b->setObjectName(QStringLiteral("Tab"));
+		b->setStyleSheet(ColorButtonStyle(GroupColor(0)));
 		b->setCursor(Qt::PointingHandCursor);
 		b->setToolTip(tr("Adds \"%1\" to the combo (after the selected step, or at the end). Shown on the bar; the game "
 						 "cannot check it (no hit). It is dimmed when the next hit lands.")
@@ -255,6 +346,8 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	right->addLayout(extras);
 	m_combo = new QListWidget(this);
 	m_combo->setObjectName(QStringLiteral("ComboSteps"));
+	m_combo->setItemDelegate(new StepDelegate(m_combo));
+	m_combo->setMouseTracking(true);
 	m_combo->setFlow(QListView::LeftToRight);
 	m_combo->setWrapping(true);
 	m_combo->setResizeMode(QListView::Adjust);
@@ -463,7 +556,7 @@ void ChallengeEditor::fillPalette()
 	}
 
 	// One page per kind of move: a grid of buttons, scrolled if a character has many moves of that kind.
-	auto make_page = [this](const QString& title) {
+	auto make_page = [this](const QString& title, const QIcon& icon) {
 		QScrollArea* scroll = new QScrollArea(m_palette);
 		scroll->setObjectName(QStringLiteral("PageScroll"));
 		scroll->setWidgetResizable(true);
@@ -475,7 +568,7 @@ void ChallengeEditor::fillPalette()
 		grid->setHorizontalSpacing(6);
 		grid->setVerticalSpacing(6);
 		scroll->setWidget(inner);
-		m_palette->addTab(scroll, title);
+		m_palette->addTab(scroll, icon, title);
 		return grid;
 	};
 	static constexpr int COLUMNS = 4;
@@ -483,7 +576,7 @@ void ChallengeEditor::fillPalette()
 	const std::vector<Challenges::MoveEntry> moves = Challenges::LoadMoves(m_character->currentText().toStdString());
 	if (moves.empty())
 	{
-		QGridLayout* grid = make_page(tr("MOVES"));
+		QGridLayout* grid = make_page(tr("MOVES"), QIcon());
 		QLabel* hint = new QLabel(tr("No moves measured for this character yet.\nRecord combos (mission select: Record) or use "
 									 "the move log (F7)."));
 		hint->setObjectName(QStringLiteral("Hint"));
@@ -500,13 +593,13 @@ void ChallengeEditor::fillPalette()
 			if (std::string_view(GroupOf(m.id)) != group)
 				continue;
 			if (!grid)
-				grid = make_page(tr(group));
+				grid = make_page(tr(group), ColorDot(GroupColor(m.id)));
 			const QString input = QString::fromStdString(m.input);
 			QString text = InputText(m.input);
 			if (m.unsure)
 				text += QStringLiteral("  (?)");
 			MoveButton* b = new MoveButton(text, m.id, input, grid->parentWidget());
-			b->setObjectName(QStringLiteral("Tab"));
+			b->setStyleSheet(ColorButtonStyle(GroupColor(m.id)));
 			b->setCursor(Qt::PointingHandCursor);
 			// The other notation as tooltip, plus notes.
 			QString tip = PictureNotation() ? NumpadText(m.input) : ArrowText(m.input);

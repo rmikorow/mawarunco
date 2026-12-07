@@ -28,8 +28,8 @@ characters:
     - {id: 163, input: 214A}
     - {id: 164, input: 214B}
     - {id: 165, input: 214C}
-    - {id: 262, input: L, note: after 214X}
-    - {id: 263, input: H, note: after 214X}
+    - {id: 262, input: A, note: after 214X}
+    - {id: 263, input: C, note: after 214X}
     - {id: 166, input: 623A}
     - {id: 167, input: 623B}
     - {id: 168, input: 623C}
@@ -60,9 +60,9 @@ characters:
     - {id: 169, input: 646A}
     - {id: 170, input: 646B}
     - {id: 171, input: 646C}
-    - {id: 257, input: H, note: after 646A}
-    - {id: 258, input: H, note: after 646B}
-    - {id: 259, input: H, note: after 646C}
+    - {id: 257, input: C, note: after 646A}
+    - {id: 258, input: C, note: after 646B}
+    - {id: 259, input: C, note: after 646C}
     - {id: 172, input: 214A}
     - {id: 173, input: 214B}
     - {id: 174, input: 214C}
@@ -154,9 +154,9 @@ characters:
     - {id: 162, input: 236C}
     - {id: 256, input: 236A, note: "2nd hit (236A again)"}
     - {id: 259, input: 236C, note: "2nd hit (236C again)"}
-    - {id: 265, input: L, note: "after 214A"}
-    - {id: 266, input: M, note: "after 214A"}
-    - {id: 267, input: H, note: "after 214A"}
+    - {id: 265, input: A, note: "after 214A"}
+    - {id: 266, input: B, note: "after 214A"}
+    - {id: 267, input: C, note: "after 214A"}
   Caster:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -255,9 +255,9 @@ characters:
     - {id: 177, input: 22C}
     - {id: 192, input: 236236A}
     - {id: 193, input: 236236B}
-    - {id: 256, input: L, note: "after 236A"}
-    - {id: 259, input: M, note: "after 236A"}
-    - {id: 262, input: H, note: "after 236A"}
+    - {id: 256, input: A, note: "after 236A"}
+    - {id: 259, input: B, note: "after 236A"}
+    - {id: 262, input: C, note: "after 236A"}
   Berserker:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
