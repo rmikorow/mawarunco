@@ -115,14 +115,12 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	head->setColumnStretch(3, 1);
 	root->addLayout(head);
 
-	// ---- Extras: notation shown on the bar between the hits, not checked by the game. Buttons above both lists,
-	// the same for every character and move tab. ----
-	QHBoxLayout* extras = new QHBoxLayout();
-	extras->setSpacing(8);
-	QLabel* extras_label = new QLabel(tr("EXTRAS  -  shown, not checked"), this);
-	extras_label->setObjectName(QStringLiteral("Section"));
-	extras->addWidget(extras_label);
-	extras->addSpacing(6);
+	// ---- Extras: notation shown on the bar between the hits, not checked by the game. Buttons under the combo's
+	// title (they belong to the combo), the same for every character and move tab. ----
+	QGridLayout* extras = new QGridLayout();
+	extras->setHorizontalSpacing(6);
+	extras->setVerticalSpacing(6);
+	int extra_index = 0;
 	for (const Challenges::MarkerInfo& m : Challenges::Markers())
 	{
 		const QString input = QString::fromUtf8(m.input);
@@ -140,10 +138,9 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 			if (row > 0 && row < m_combo->count())
 				m_combo->setCurrentRow(row);
 		});
-		extras->addWidget(b);
+		extras->addWidget(b, extra_index / 4, extra_index % 4);
+		extra_index++;
 	}
-	extras->addStretch(1);
-	root->addLayout(extras);
 
 	// ---- Palette (one tab per kind of move) and combo ----
 	QHBoxLayout* body = new QHBoxLayout();
@@ -177,6 +174,10 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	QLabel* combo_label = new QLabel(tr("COMBO  -  drag steps to reorder"), this);
 	combo_label->setObjectName(QStringLiteral("Section"));
 	right->addWidget(combo_label);
+	QLabel* extras_hint = new QLabel(tr("Extras: shown on the bar, not checked by the game. Added after the selected step."), this);
+	extras_hint->setObjectName(QStringLiteral("Hint"));
+	right->addWidget(extras_hint);
+	right->addLayout(extras);
 	m_combo = new QListWidget(this);
 	m_combo->setDragDropMode(QAbstractItemView::DragDrop);
 	m_combo->setDefaultDropAction(Qt::MoveAction);
@@ -444,7 +445,7 @@ void ChallengeEditor::addManualStep()
 	Challenges::Notation n;
 	if (!Challenges::ParseInput(input, &n))
 	{
-		setStatus(tr("'%1' is not numpad notation like 5B, 2C, 236A or j.C (or jc, djc, sj, ff, tkc).").arg(QString::fromStdString(input)), true);
+		setStatus(tr("'%1' is not numpad notation like 5B, 2C, 236A or j.C (or jc, djc, sj, ff, tkc, r, abc).").arg(QString::fromStdString(input)), true);
 		return;
 	}
 	addStep(n.marker.empty() ? static_cast<u32>(m_manual_id->value()) : 0u, input);
