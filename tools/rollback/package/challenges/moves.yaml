@@ -2,6 +2,7 @@
 # move, with numpad notation (A/B/C = weak/medium/strong). The same number can be another move for another character.
 # Measured in practice mode: with the move log (F7) and an automatic survey that plays every move from the
 # same moment twice. status: unsure = not confirmed yet.
+# after: a follow-up, with the move IDs it can follow (the editor offers it when one of those is added).
 version: 1
 characters:
   Saber:
@@ -19,17 +20,17 @@ characters:
     - {id: 160, input: 236A}
     - {id: 161, input: 236B}
     - {id: 162, input: 236C}
-    - {id: 256, input: 236A, note: 2nd hit (236A again)}
-    - {id: 257, input: 236B, note: 2nd hit}
-    - {id: 258, input: 236C, note: 2nd hit}
-    - {id: 259, input: 236A, note: 3rd hit}
-    - {id: 260, input: 236B, note: 3rd hit}
-    - {id: 261, input: 236C, note: 3rd hit}
+    - {id: 256, input: 236A, after: 160, note: 2nd hit (236A again)}
+    - {id: 257, input: 236B, after: 161, note: 2nd hit}
+    - {id: 258, input: 236C, after: 162, note: 2nd hit}
+    - {id: 259, input: 236A, after: 256, note: 3rd hit}
+    - {id: 260, input: 236B, after: 257, note: 3rd hit}
+    - {id: 261, input: 236C, after: 258, note: 3rd hit}
     - {id: 163, input: 214A}
     - {id: 164, input: 214B}
     - {id: 165, input: 214C}
-    - {id: 262, input: A, note: after 214X}
-    - {id: 263, input: C, note: after 214X}
+    - {id: 262, input: A, after: [163, 164, 165], note: after 214X}
+    - {id: 263, input: C, after: [163, 164, 165], note: after 214X}
     - {id: 166, input: 623A}
     - {id: 167, input: 623B}
     - {id: 168, input: 623C}
@@ -60,9 +61,9 @@ characters:
     - {id: 169, input: 646A}
     - {id: 170, input: 646B}
     - {id: 171, input: 646C}
-    - {id: 257, input: C, note: after 646A}
-    - {id: 258, input: C, note: after 646B}
-    - {id: 259, input: C, note: after 646C}
+    - {id: 257, input: C, after: 169, note: after 646A}
+    - {id: 258, input: C, after: 170, note: after 646B}
+    - {id: 259, input: C, after: 171, note: after 646C}
     - {id: 172, input: 214A}
     - {id: 173, input: 214B}
     - {id: 174, input: 214C}
@@ -121,9 +122,9 @@ characters:
     - {id: 168, input: 623C}
     - {id: 192, input: 236236A}
     - {id: 197, input: 236236B}
-    - {id: 256, input: A, note: "after 236A"}
-    - {id: 257, input: A, note: "after 236B"}
-    - {id: 258, input: A, note: "after 236C"}
+    - {id: 256, input: A, after: 160, note: "after 236A"}
+    - {id: 257, input: A, after: 161, note: "after 236B"}
+    - {id: 258, input: A, after: 162, note: "after 236C"}
   Lancer:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}
@@ -152,11 +153,11 @@ characters:
     - {id: 160, input: 236A}
     - {id: 161, input: 236B}
     - {id: 162, input: 236C}
-    - {id: 256, input: 236A, note: "2nd hit (236A again)"}
-    - {id: 259, input: 236C, note: "2nd hit (236C again)"}
-    - {id: 265, input: A, note: "after 214A"}
-    - {id: 266, input: B, note: "after 214A"}
-    - {id: 267, input: C, note: "after 214A"}
+    - {id: 256, input: 236A, after: 160, note: "2nd hit (236A again)"}
+    - {id: 259, input: 236C, after: 162, note: "2nd hit (236C again)"}
+    - {id: 265, input: A, after: 163, note: "after 214A"}
+    - {id: 266, input: B, after: 163, note: "after 214A"}
+    - {id: 267, input: C, after: 163, note: "after 214A"}
   Caster:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -255,9 +256,9 @@ characters:
     - {id: 177, input: 22C}
     - {id: 192, input: 236236A}
     - {id: 193, input: 236236B}
-    - {id: 256, input: A, note: "after 236A"}
-    - {id: 259, input: B, note: "after 236A"}
-    - {id: 262, input: C, note: "after 236A"}
+    - {id: 256, input: A, after: 160, note: "after 236A"}
+    - {id: 259, input: B, after: 160, note: "after 236A"}
+    - {id: 262, input: C, after: 160, note: "after 236A"}
   Berserker:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}

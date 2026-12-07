@@ -92,6 +92,9 @@ namespace Challenges
 		std::string input;
 		std::string note;
 		bool unsure = false;
+		/// Follow-up: the moves (IDs) it can follow, e.g. the second hit of a rekka after the first. Empty for a
+		/// move of its own. Written "after: [160]" (or "after: 160").
+		std::vector<u32> after;
 	};
 	std::vector<MoveEntry> LoadMoves(const std::string& character);
 

@@ -1634,6 +1634,26 @@ std::vector<Challenges::MoveEntry> Challenges::LoadMoves(const std::string& char
 			e.input = field("input");
 			e.note = field("note");
 			e.unsure = (field("status") == "unsure");
+			if (m.is_map() && m.has_child("after"))
+			{
+				const ryml::ConstNodeRef after = m["after"];
+				auto add_after = [&e](ryml::csubstr v) {
+					if (const std::optional<u32> id = StringUtil::FromChars<u32>(std::string_view(v.str, v.len)); id.has_value())
+						e.after.push_back(*id);
+				};
+				if (after.is_seq())
+				{
+					for (const ryml::ConstNodeRef a : after.children())
+					{
+						if (a.has_val())
+							add_after(a.val());
+					}
+				}
+				else if (after.has_val())
+				{
+					add_after(after.val());
+				}
+			}
 			Notation n;
 			if (e.id > 0 && e.id < 0xffff && ParseInput(e.input, &n))
 				moves.push_back(std::move(e));

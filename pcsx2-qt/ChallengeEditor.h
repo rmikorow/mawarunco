@@ -55,6 +55,10 @@ private:
 	void fillPalette();
 	void fillExisting();
 	void addStep(u32 id, const std::string& input, int row = -1);
+	/// A move from the palette: a move with follow-ups first asks which one (none, follow-up 1, 2, ...), then
+	/// adds the move and the chosen follow-up, and asks again if that one has follow-ups too.
+	void addMove(const Challenges::MoveEntry& move, QWidget* anchor);
+	std::vector<const Challenges::MoveEntry*> followUps(u32 id) const;
 	/// Adds a step after the selected one (or at the end) and selects it.
 	void insertStep(u32 id, const std::string& input);
 	void updatePreview();
@@ -83,6 +87,7 @@ private:
 	QPushButton* m_demo = nullptr;
 
 	std::vector<Challenges::Challenge> m_all; // the challenges folder, for the "open" list
+	std::vector<Challenges::MoveEntry> m_moves; // the character's move table
 	std::string m_original_file;              // file of the opened challenge (empty: new)
 	std::string m_original_name;
 	bool m_filling = false;

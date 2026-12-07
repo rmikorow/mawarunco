@@ -27,6 +27,7 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QListWidget>
+#include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
@@ -252,6 +253,10 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 								 "rgba(200, 162, 74, 70); padding: 6px 12px; margin-right: 3px; font-size: 12px; font-weight: 600; }"
 								 "QTabBar::tab:selected { color: #1a0c14; background: #c8a24a; border-color: #e0c27a; }"
 								 "QTabBar::tab:hover:!selected { background: rgba(200, 162, 74, 50); }"
+								 "QMenu { background: #1a0c14; color: #e9e2d6; border: 1px solid rgba(200, 162, 74, 140); padding: 4px; }"
+								 "QMenu::item { padding: 7px 24px 7px 14px; font-size: 13px; }"
+								 "QMenu::item:selected { background: #c8a24a; color: #1a0c14; }"
+								 "QMenu::separator { height: 1px; background: rgba(200, 162, 74, 70); margin: 3px 6px; }"
 								 // The combo: its steps look like the move buttons, left to right and top to bottom.
 								 "QListWidget#ComboSteps { background: rgba(0, 0, 0, 60); border: 1px solid rgba(200, 162, 74, 40); "
 								 "padding: 6px; outline: none; }"
@@ -583,7 +588,8 @@ void ChallengeEditor::fillPalette()
 	};
 	static constexpr int COLUMNS = 4;
 
-	const std::vector<Challenges::MoveEntry> moves = Challenges::LoadMoves(m_character->currentText().toStdString());
+	m_moves = Challenges::LoadMoves(m_character->currentText().toStdString());
+	const std::vector<Challenges::MoveEntry>& moves = m_moves;
 	if (moves.empty())
 	{
 		QGridLayout* grid = make_page(tr("MOVES"), QIcon());
@@ -594,13 +600,19 @@ void ChallengeEditor::fillPalette()
 		grid->setRowStretch(1, 1);
 		return;
 	}
-	for (const char* group : {"NORMALS", "COMMAND NORMALS", "SPECIALS", "FOLLOW-UPS", "SUPERS", "SYSTEM MECHANICS"})
+	// Follow-ups have no tab: they are chosen when their move is added (addMove). A follow-up ID without "after"
+	// in the table goes with the specials.
+	auto palette_group = [](const Challenges::MoveEntry& m) {
+		const std::string_view group = GroupOf(m.id);
+		return (group == "FOLLOW-UPS") ? std::string_view("SPECIALS") : group;
+	};
+	for (const char* group : {"NORMALS", "COMMAND NORMALS", "SPECIALS", "SUPERS", "SYSTEM MECHANICS"})
 	{
 		QGridLayout* grid = nullptr;
 		int index = 0;
 		for (const Challenges::MoveEntry& m : moves)
 		{
-			if (std::string_view(GroupOf(m.id)) != group)
+			if (!m.after.empty() || palette_group(m) != group)
 				continue;
 			if (!grid)
 				grid = make_page(tr(group), ColorDot(GroupColor(m.id)));
@@ -608,6 +620,9 @@ void ChallengeEditor::fillPalette()
 			QString text = InputText(m.input);
 			if (m.unsure)
 				text += QStringLiteral("  (?)");
+			const size_t follow_ups = followUps(m.id).size();
+			if (follow_ups > 0)
+				text += QStringLiteral("  ▾"); // has follow-ups: a click asks for one
 			MoveButton* b = new MoveButton(text, m.id, input, grid->parentWidget());
 			b->setStyleSheet(ColorButtonStyle(GroupColor(m.id)));
 			b->setCursor(Qt::PointingHandCursor);
@@ -617,9 +632,11 @@ void ChallengeEditor::fillPalette()
 				tip += tr(" (not confirmed yet)");
 			if (!m.note.empty())
 				tip += QStringLiteral("\n") + QString::fromStdString(m.note);
+			if (follow_ups > 0)
+				tip += QStringLiteral("\n") + tr("%n follow-up(s): a click lets you choose one.", nullptr, static_cast<int>(follow_ups));
 			b->setToolTip(tip);
-			const u32 id = m.id;
-			connect(b, &QPushButton::clicked, this, [this, id, input]() { insertStep(id, input.toStdString()); });
+			const Challenges::MoveEntry* entry = &m;
+			connect(b, &QPushButton::clicked, this, [this, entry, b]() { addMove(*entry, b); });
 			grid->addWidget(b, index / COLUMNS, index % COLUMNS);
 			index++;
 		}
@@ -648,6 +665,72 @@ void ChallengeEditor::addStep(u32 id, const std::string& input, int row)
 	else
 		m_combo->insertItem(row, item);
 	updatePreview();
+}
+
+std::vector<const Challenges::MoveEntry*> ChallengeEditor::followUps(u32 id) const
+{
+	std::vector<const Challenges::MoveEntry*> result;
+	for (const Challenges::MoveEntry& m : m_moves)
+	{
+		if (std::find(m.after.begin(), m.after.end(), id) != m.after.end())
+			result.push_back(&m);
+	}
+	return result;
+}
+
+void ChallengeEditor::addMove(const Challenges::MoveEntry& move, QWidget* anchor)
+{
+	// The quick select: None (only this move) or one of its follow-ups. Escape on the first question adds nothing.
+	auto choose = [this, anchor](const Challenges::MoveEntry& from, bool first) -> std::optional<const Challenges::MoveEntry*> {
+		const std::vector<const Challenges::MoveEntry*> options = followUps(from.id);
+		if (options.empty())
+			return nullptr;
+		QMenu menu(this);
+		menu.addSection(tr("After %1").arg(InputText(from.input)));
+		QAction* none = menu.addAction(first ? tr("None") : tr("None (stop here)"));
+		menu.addSeparator();
+		std::vector<QAction*> actions;
+		for (size_t i = 0; i < options.size(); i++)
+		{
+			QString label = tr("Follow-up %1     %2").arg(i + 1).arg(InputText(options[i]->input));
+			if (!options[i]->note.empty())
+				label += QStringLiteral("     (%1)").arg(QString::fromStdString(options[i]->note));
+			if (!followUps(options[i]->id).empty())
+				label += QStringLiteral("  ▸");
+			actions.push_back(menu.addAction(label));
+		}
+		menu.setActiveAction(none);
+		// The chosen entry from its own signal: exec() returns nothing when an entry is triggered another way
+		// (keyboard shortcuts of screen readers, UI automation).
+		QAction* chosen = nullptr;
+		for (QAction* a : menu.actions())
+		{
+			connect(a, &QAction::triggered, &menu, [&chosen, &menu, a]() {
+				chosen = a;
+				menu.close();
+			});
+		}
+		menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height())));
+		if (!chosen)
+			return first ? std::nullopt : std::optional<const Challenges::MoveEntry*>(nullptr);
+		for (size_t i = 0; i < actions.size(); i++)
+		{
+			if (actions[i] == chosen)
+				return options[i];
+		}
+		return nullptr;
+	};
+
+	std::optional<const Challenges::MoveEntry*> next = choose(move, true);
+	if (!next.has_value())
+		return;
+	insertStep(move.id, move.input);
+	while (*next)
+	{
+		const Challenges::MoveEntry* follow = *next;
+		insertStep(follow->id, follow->input);
+		next = choose(*follow, false);
+	}
 }
 
 void ChallengeEditor::insertStep(u32 id, const std::string& input)
