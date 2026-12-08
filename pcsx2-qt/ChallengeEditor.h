@@ -58,7 +58,7 @@ private:
 	/// A move from the palette: a move with follow-ups first asks which one (none, follow-up 1, 2, ...), then
 	/// adds the move and the chosen follow-up, and asks again if that one has follow-ups too.
 	void addMove(const Challenges::MoveEntry& move, QWidget* anchor);
-	std::vector<const Challenges::MoveEntry*> followUps(u32 id) const;
+	std::vector<const Challenges::MoveEntry*> followUps(const Challenges::MoveEntry& move) const;
 	/// Adds a step after the selected one (or at the end) and selects it.
 	void insertStep(u32 id, const std::string& input);
 	void updatePreview();

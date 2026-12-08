@@ -2,7 +2,8 @@
 # move, with numpad notation (A/B/C = weak/medium/strong). The same number can be another move for another character.
 # Measured in practice mode: with the move log (F7) and an automatic survey that plays every move from the
 # same moment twice. status: unsure = not confirmed yet.
-# after: a follow-up, with the move IDs it can follow (the editor offers it when one of those is added).
+# after: a follow-up, with the move IDs it can follow (the editor offers it when one of those is added); an ID
+# there means the first entry with that ID (a follow-up may reuse the ID of another move).
 version: 1
 characters:
   Saber:
@@ -30,6 +31,7 @@ characters:
     - {id: 164, input: 214B}
     - {id: 165, input: 214C}
     - {id: 262, input: A, after: [163, 164, 165], note: after 214X}
+    - {id: 160, input: B, after: [163, 164, 165], note: "after 214X (the game uses the ID of 236A)"}
     - {id: 263, input: C, after: [163, 164, 165], note: after 214X}
     - {id: 166, input: 623A}
     - {id: 167, input: 623B}

@@ -675,11 +675,17 @@ namespace Challenges
 
 	/// Notation for a move: the one a challenge file already uses for this character and ID (so a corrected
 	/// file fixes later recordings), else the one this session used first, else the guess.
-	static std::string KnownInput(const std::string& character, u32 id, std::string guess)
+	static std::string KnownInput(const std::string& character, u32 id, u32 previous_id, std::string guess)
 	{
+		// A follow-up of the move before first (Saber's B after 214X has the ID of 236A), then a move of its own.
 		for (const MoveEntry& m : s_rec_moves)
 		{
-			if (m.id == id && !m.unsure)
+			if (m.id == id && !m.unsure && std::find(m.after.begin(), m.after.end(), previous_id) != m.after.end())
+				return m.input;
+		}
+		for (const MoveEntry& m : s_rec_moves)
+		{
+			if (m.id == id && !m.unsure && m.after.empty())
 				return m.input;
 		}
 		{
@@ -989,7 +995,7 @@ namespace Challenges
 		}
 		for (size_t j = live.size(); j < s_combo.size(); j++)
 		{
-			live.push_back(Step{KnownInput(character, s_combo[j], GuessInput(live)), s_combo[j]});
+			live.push_back(Step{KnownInput(character, s_combo[j], live.empty() ? 0u : live.back().id, GuessInput(live)), s_combo[j]});
 			Console.WriteLn(fmt::format("Challenge: hit {} ({})", s_combo[j], live.back().input));
 			changed = true;
 		}

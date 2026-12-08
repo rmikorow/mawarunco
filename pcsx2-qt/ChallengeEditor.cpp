@@ -61,6 +61,8 @@ namespace
 		return "FOLLOW-UPS";
 	}
 
+	static constexpr u32 FOLLOW_UP_ID = 256; // first ID of the follow-up range (GroupOf)
+
 	/// Colour of a kind of move (move buttons, tabs and combo steps); extras (ID 0) are grey.
 	QColor GroupColor(u32 id)
 	{
@@ -120,7 +122,9 @@ namespace
 
 		void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
 		{
-			const QColor c = GroupColor(index.data(ROLE_ID).toUInt());
+			// Follow-ups ("~", see updatePreview) in the follow-up colour: some reuse the ID of another move.
+			const bool follow_up = index.data(Qt::DisplayRole).toString().startsWith(QLatin1Char('~'));
+			const QColor c = follow_up ? GroupColor(FOLLOW_UP_ID) : GroupColor(index.data(ROLE_ID).toUInt());
 			const bool selected = option.state & QStyle::State_Selected;
 			const bool hover = option.state & QStyle::State_MouseOver;
 			const QRect r = option.rect.adjusted(MARGIN, MARGIN, -MARGIN - 1, -MARGIN - 1);
@@ -620,7 +624,7 @@ void ChallengeEditor::fillPalette()
 			QString text = InputText(m.input);
 			if (m.unsure)
 				text += QStringLiteral("  (?)");
-			const size_t follow_ups = followUps(m.id).size();
+			const size_t follow_ups = followUps(m).size();
 			if (follow_ups > 0)
 				text += QStringLiteral("  ▾"); // has follow-ups: a click asks for one
 			MoveButton* b = new MoveButton(text, m.id, input, grid->parentWidget());
@@ -667,12 +671,17 @@ void ChallengeEditor::addStep(u32 id, const std::string& input, int row)
 	updatePreview();
 }
 
-std::vector<const Challenges::MoveEntry*> ChallengeEditor::followUps(u32 id) const
+std::vector<const Challenges::MoveEntry*> ChallengeEditor::followUps(const Challenges::MoveEntry& move) const
 {
+	// "after" names a move by ID, meaning the first entry with that ID: Saber's B after 214X has the ID of 236A,
+	// but 236A's second hit does not follow that B.
 	std::vector<const Challenges::MoveEntry*> result;
+	const auto first = std::find_if(m_moves.begin(), m_moves.end(), [&move](const Challenges::MoveEntry& m) { return m.id == move.id; });
+	if (first == m_moves.end() || &*first != &move)
+		return result;
 	for (const Challenges::MoveEntry& m : m_moves)
 	{
-		if (std::find(m.after.begin(), m.after.end(), id) != m.after.end())
+		if (std::find(m.after.begin(), m.after.end(), move.id) != m.after.end())
 			result.push_back(&m);
 	}
 	return result;
@@ -682,7 +691,7 @@ void ChallengeEditor::addMove(const Challenges::MoveEntry& move, QWidget* anchor
 {
 	// The quick select: None (only this move) or one of its follow-ups. Escape on the first question adds nothing.
 	auto choose = [this, anchor](const Challenges::MoveEntry& from, bool first) -> std::optional<const Challenges::MoveEntry*> {
-		const std::vector<const Challenges::MoveEntry*> options = followUps(from.id);
+		const std::vector<const Challenges::MoveEntry*> options = followUps(from);
 		if (options.empty())
 			return nullptr;
 		QMenu menu(this);
@@ -695,7 +704,7 @@ void ChallengeEditor::addMove(const Challenges::MoveEntry& move, QWidget* anchor
 			QString label = tr("Follow-up %1     %2").arg(i + 1).arg(InputText(options[i]->input));
 			if (!options[i]->note.empty())
 				label += QStringLiteral("     (%1)").arg(QString::fromStdString(options[i]->note));
-			if (!followUps(options[i]->id).empty())
+			if (!followUps(*options[i]).empty())
 				label += QStringLiteral("  ▸");
 			actions.push_back(menu.addAction(label));
 		}
