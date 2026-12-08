@@ -21,6 +21,7 @@
 #include <QtGui/QPainterPath>
 #include <QtGui/QPixmap>
 #include <QtCore/QHash>
+#include <QtCore/QSignalBlocker>
 #include <QtGui/QShortcut>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
@@ -264,6 +265,16 @@ void ChallengeEditor::ClearPortraits()
 	s_portraits.clear();
 }
 
+void ChallengeEditor::syncNotation()
+{
+	if (m_motion->isChecked() == PictureNotation())
+		return;
+	const QSignalBlocker block(m_motion);
+	m_motion->setChecked(PictureNotation());
+	fillPalette();
+	updatePreview();
+}
+
 void ChallengeEditor::refreshPortraits()
 {
 	m_character->setIconSize(QSize(24, 24));
@@ -394,17 +405,18 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	QLabel* moves_label = new QLabel(tr("MOVES  -  click to add (after the selected step), or drag into the combo"), this);
 	moves_label->setObjectName(QStringLiteral("Section"));
 	moves_header->addWidget(moves_label, 1);
-	QCheckBox* pictures = new QCheckBox(tr("Picture notation"), this);
-	pictures->setToolTip(tr("Arrows (%1) instead of numpad notation (236B), here and on the challenge page.").arg(ArrowText("236B")));
-	pictures->setChecked(PictureNotation());
-	connect(pictures, &QCheckBox::toggled, this, [this](bool on) {
+	m_motion = new QCheckBox(tr("Motion notation"), this);
+	m_motion->setToolTip(tr("Arrows (%1) instead of numpad notation (236B), here and on the challenge page (also in "
+							"Settings).").arg(ArrowText("236B")));
+	m_motion->setChecked(PictureNotation());
+	connect(m_motion, &QCheckBox::toggled, this, [this](bool on) {
 		Host::SetBaseBoolSettingValue("Launcher", "ChallengePictures", on);
 		Host::CommitBaseSettingChanges();
 		fillPalette();
 		updatePreview();
 		Q_EMIT challengesChanged(); // the start window shows the steps of the chosen challenge too
 	});
-	moves_header->addWidget(pictures);
+	moves_header->addWidget(m_motion);
 	left->addLayout(moves_header);
 	m_palette = new QTabWidget(this);
 	m_palette->setDocumentMode(true);

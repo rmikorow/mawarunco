@@ -823,6 +823,22 @@ RollbackLauncher::RollbackLauncher()
 	display->addWidget(make_settings_hint(tr("Resolution of the game picture (4:3, like the original). The game is "
 											 "rendered at least this sharp; in a window it gets exactly this size, in "
 											 "fullscreen it fills the screen height.")));
+
+	// ---- Challenges ----
+	display->addSpacing(12);
+	display->addWidget(make_settings_section(tr("CHALLENGES")));
+	m_motion_notation = new QCheckBox(tr("Motion notation"), display_page);
+	m_motion_notation->setChecked(ChallengeEditor::PictureNotation());
+	connect(m_motion_notation, &QCheckBox::toggled, this, [this](bool on) {
+		Host::SetBaseBoolSettingValue(SECTION, "ChallengePictures", on);
+		Host::CommitBaseSettingChanges();
+		onChallengeSelected();
+		if (m_challenge_editor)
+			m_challenge_editor->syncNotation();
+	});
+	display->addWidget(m_motion_notation);
+	display->addWidget(make_settings_hint(tr("Moves as arrows (%1) instead of numpad notation (236B): on the challenge "
+											 "page and in the editor.").arg(ChallengeEditor::ArrowText("236B"))));
 	display->addStretch(1);
 	auto update_display_info = [this]() {
 		const auto [w, h] = RESOLUTIONS[static_cast<size_t>(m_resolution->currentData().toInt())];
@@ -1173,6 +1189,12 @@ void RollbackLauncher::onReportBugClicked()
 
 void RollbackLauncher::reloadChallenges()
 {
+	if (m_motion_notation && m_motion_notation->isChecked() != ChallengeEditor::PictureNotation())
+	{
+		// Changed in the editor.
+		const QSignalBlocker block(m_motion_notation);
+		m_motion_notation->setChecked(ChallengeEditor::PictureNotation());
+	}
 	std::vector<std::string> problems;
 	m_challenges = Challenges::LoadFolder(Challenges::Folder(), &problems);
 	m_challenge_list->clear();
@@ -1350,6 +1372,7 @@ void RollbackLauncher::openChallengeEditor()
 		m_challenge_editor->newChallenge(sel.isEmpty() ? std::string(Challenges::Characters().front().name) :
 														 sel.first()->text(0).toStdString()); // a character's row
 	m_challenge_editor->refreshPortraits();
+	m_challenge_editor->syncNotation();
 	// Maximized: the move lists and the combo get the whole screen.
 	m_challenge_editor->showMaximized();
 	m_challenge_editor->raise();

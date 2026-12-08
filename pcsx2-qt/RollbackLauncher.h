@@ -169,6 +169,7 @@ private:
 	QTreeWidget* m_challenge_list = nullptr;
 	QLabel* m_challenge_info = nullptr;
 	QLabel* m_challenge_portrait = nullptr;
+	QCheckBox* m_motion_notation = nullptr; // settings: motion notation for challenges
 	QPushButton* m_portraits_button = nullptr;
 	bool m_making_portraits = false; // the game runs the portrait script (Generate thumbnails)
 	QLabel* m_challenge_errors = nullptr;

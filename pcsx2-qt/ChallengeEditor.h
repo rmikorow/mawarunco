@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -41,6 +42,8 @@ public:
 	static void ClearPortraits();
 	/// Character list icons from the current portraits.
 	void refreshPortraits();
+	/// The notation setting may have changed in the start window's settings.
+	void syncNotation();
 
 	/// Notation for display, as the user chose (setting "ChallengePictures"): arrows or numpad notation.
 	static QString InputText(const std::string& input);
@@ -94,6 +97,7 @@ private:
 	QLabel* m_status = nullptr;
 	QPushButton* m_delete = nullptr;
 	QPushButton* m_demo = nullptr;
+	QCheckBox* m_motion = nullptr; // motion notation (arrows) instead of numpad notation
 
 	std::vector<Challenges::Challenge> m_all; // the challenges folder, for the "open" list
 	std::vector<Challenges::MoveEntry> m_moves; // the character's move table
