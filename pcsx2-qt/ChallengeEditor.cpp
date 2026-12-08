@@ -752,9 +752,14 @@ void ChallengeEditor::updatePreview()
 	{
 		QListWidgetItem* item = m_combo->item(i);
 		const std::string input = item->data(ROLE_INPUT).toString().toStdString();
-		item->setText(InputText(input));
-		item->setToolTip(tr("Step %1").arg(i + 1));
-		parts << InputText(input);
+		const bool follow_up = Challenges::IsFollowUp(m_moves, item->data(ROLE_ID).toUInt(), input);
+		item->setText(follow_up ? QStringLiteral("~") + InputText(input) : InputText(input));
+		item->setToolTip(follow_up ? tr("Step %1 (follow-up)").arg(i + 1) : tr("Step %1").arg(i + 1));
+		// A follow-up joins its move with "~" (236A~236A), other steps are separated by arrows.
+		if (follow_up && !parts.isEmpty())
+			parts.back() += QStringLiteral("~") + InputText(input);
+		else
+			parts << InputText(input);
 	}
 	m_preview->setText(parts.isEmpty() ? tr("Empty combo.") : parts.join(QStringLiteral("  ›  ")));
 
@@ -859,7 +864,9 @@ Challenges::Challenge ChallengeEditor::current() const
 	for (int i = 0; i < m_combo->count(); i++)
 	{
 		const QListWidgetItem* item = m_combo->item(i);
-		c.steps.push_back(Challenges::Step{item->data(ROLE_INPUT).toString().toStdString(), item->data(ROLE_ID).toUInt()});
+		const std::string input = item->data(ROLE_INPUT).toString().toStdString();
+		const u32 id = item->data(ROLE_ID).toUInt();
+		c.steps.push_back(Challenges::Step{input, id, Challenges::IsFollowUp(m_moves, id, input)});
 	}
 	return c;
 }

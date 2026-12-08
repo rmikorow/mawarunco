@@ -467,6 +467,7 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 			}
 		}
 	}
+	MarkFollowUps(result);
 	return result;
 }
 
@@ -1603,6 +1604,29 @@ namespace Challenges
 	}
 } // namespace Challenges
 
+bool Challenges::IsFollowUp(const std::vector<MoveEntry>& moves, u32 id, std::string_view input)
+{
+	return std::any_of(moves.begin(), moves.end(), [id, input](const MoveEntry& m) {
+		return m.id == id && m.input == input && !m.after.empty();
+	});
+}
+
+void Challenges::MarkFollowUps(std::vector<Challenge>& challenges)
+{
+	std::string character;
+	std::vector<MoveEntry> moves;
+	for (Challenge& c : challenges)
+	{
+		if (c.character != character)
+		{
+			character = c.character;
+			moves = LoadMoves(character);
+		}
+		for (Step& st : c.steps)
+			st.follow_up = IsFollowUp(moves, st.id, st.input);
+	}
+}
+
 std::vector<Challenges::MoveEntry> Challenges::LoadMoves(const std::string& character)
 {
 	std::vector<MoveEntry> moves;
@@ -2194,7 +2218,16 @@ namespace Challenges
 				x = x_start;
 				cy += row_h;
 			}
-			if (i > 0)
+			if (i > 0 && steps[i].follow_up)
+			{
+				// A follow-up: "~" instead of the arrow (236A~236A).
+				ImFont* font = ImGui::GetFont();
+				const float fs = cell * 0.7f;
+				const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, "~");
+				dl->AddText(font, fs, ImVec2(x + (cell * 0.4f - ts.x) * 0.5f, cy - ts.y * 0.5f), Dim(IM_COL32(184, 208, 74, 255), dim), "~");
+				x += cell * 0.45f;
+			}
+			else if (i > 0)
 			{
 				const float s = cell * 0.30f, cx = x + cell * 0.18f;
 				dl->AddTriangleFilled(ImVec2(cx - s * 0.5f, cy - s), ImVec2(cx + s * 0.5f, cy), ImVec2(cx - s * 0.5f, cy + s), Dim(tile, dim));

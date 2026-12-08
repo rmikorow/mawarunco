@@ -1213,7 +1213,13 @@ void RollbackLauncher::onChallengeSelected()
 	const Challenges::Challenge& c = m_challenges[static_cast<size_t>(index)];
 	QStringList steps;
 	for (const Challenges::Step& st : c.steps)
-		steps << ChallengeEditor::InputText(st.input).toHtmlEscaped();
+	{
+		const QString text = ChallengeEditor::InputText(st.input).toHtmlEscaped();
+		if (st.follow_up && !steps.isEmpty())
+			steps.back() += QStringLiteral("~") + text; // a follow-up joins its move: 236A~236A
+		else
+			steps << text;
+	}
 	const QString stars = (c.difficulty > 0) ? QString(c.difficulty, QChar(0x2605)) + QString(5 - c.difficulty, QChar(0x2606)) : QString();
 	m_challenge_info->setText(
 		QStringLiteral("<div style='font-size:20px; font-weight:700; color:#f3e7c4'>%1</div>"

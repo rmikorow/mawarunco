@@ -54,6 +54,7 @@ namespace Challenges
 	{
 		std::string input; // numpad notation: [j.]<directions><button>, e.g. 5B, 2C, 236A, j.C
 		u32 id = 0;        // move ID
+		bool follow_up = false; // a follow-up of a move (moves.yaml "after"): shown as "~" before it; not saved
 	};
 
 	struct Challenge
@@ -97,6 +98,10 @@ namespace Challenges
 		std::vector<u32> after;
 	};
 	std::vector<MoveEntry> LoadMoves(const std::string& character);
+	/// True if the step is a follow-up in the move table (same ID and notation as an entry with "after").
+	bool IsFollowUp(const std::vector<MoveEntry>& moves, u32 id, std::string_view input);
+	/// Sets Step::follow_up from moves.yaml (LoadFolder does this).
+	void MarkFollowUps(std::vector<Challenge>& challenges);
 
 	/// Editor: saves a challenge. Built-in challenges (default.yaml, replaced by updates) and new ones go to
 	/// custom.yaml; others are rewritten in their own file (comments in it are lost). original_name: the name it
