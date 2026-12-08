@@ -1663,6 +1663,7 @@ std::vector<Challenges::MoveEntry> Challenges::LoadMoves(const std::string& char
 			e.id = StringUtil::FromChars<u32>(field("id")).value_or(0);
 			e.input = field("input");
 			e.note = field("note");
+			e.name = field("name");
 			e.unsure = (field("status") == "unsure");
 			if (m.is_map() && m.has_child("after"))
 			{

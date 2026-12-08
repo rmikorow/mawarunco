@@ -2,6 +2,7 @@
 # move, with numpad notation (A/B/C = weak/medium/strong). The same number can be another move for another character.
 # Measured in practice mode: with the move log (F7) and an automatic survey that plays every move from the
 # same moment twice. status: unsure = not confirmed yet.
+# name: shown with the notation in the editor (moves with the same notation, e.g. a Holy Grail version).
 # after: a follow-up, with the move IDs it can follow (the editor offers it when one of those is added); an ID
 # there means the first entry with that ID (a follow-up may reuse the ID of another move).
 version: 1
@@ -37,8 +38,8 @@ characters:
     - {id: 167, input: 623B}
     - {id: 168, input: 623C}
     - {id: 192, input: 236236A, note: super}
-    - {id: 193, input: 236236A, status: unsure}
-    - {id: 199, input: 214214C, status: unsure}
+    - {id: 193, input: 236236A, name: in Holy Grail, note: "236236A while the Holy Grail is active"}
+    - {id: 199, input: 236236C, name: Holy Grail, note: "Holy Grail super: fill the grail gauge, hit once to take the Holy Grail, activate it (abc) at 300% meter"}
   Rin:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}

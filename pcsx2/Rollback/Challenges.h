@@ -92,6 +92,7 @@ namespace Challenges
 		u32 id = 0;
 		std::string input;
 		std::string note;
+		std::string name; // shown with the notation in the editor, e.g. "Holy Grail" (same notation, other move)
 		bool unsure = false;
 		/// Follow-up: the moves (IDs) it can follow, e.g. the second hit of a rekka after the first. Empty for a
 		/// move of its own. Written "after: [160]" (or "after: 160").

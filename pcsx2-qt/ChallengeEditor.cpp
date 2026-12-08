@@ -622,6 +622,8 @@ void ChallengeEditor::fillPalette()
 				grid = make_page(tr(group), ColorDot(GroupColor(m.id)));
 			const QString input = QString::fromStdString(m.input);
 			QString text = InputText(m.input);
+			if (!m.name.empty())
+				text += QStringLiteral("  ") + QString::fromStdString(m.name);
 			if (m.unsure)
 				text += QStringLiteral("  (?)");
 			const size_t follow_ups = followUps(m).size();
@@ -761,8 +763,16 @@ void ChallengeEditor::updatePreview()
 	{
 		QListWidgetItem* item = m_combo->item(i);
 		const std::string input = item->data(ROLE_INPUT).toString().toStdString();
-		const bool follow_up = Challenges::IsFollowUp(m_moves, item->data(ROLE_ID).toUInt(), input);
-		item->setText(follow_up ? QStringLiteral("~") + InputText(input) : InputText(input));
+		const u32 id = item->data(ROLE_ID).toUInt();
+		const bool follow_up = Challenges::IsFollowUp(m_moves, id, input);
+		// The move's name (moves with the same notation, e.g. a Holy Grail super) on the tile.
+		QString name;
+		for (const Challenges::MoveEntry& m : m_moves)
+		{
+			if (m.id == id && m.input == input && !m.name.empty())
+				name = QStringLiteral("  ") + QString::fromStdString(m.name);
+		}
+		item->setText((follow_up ? QStringLiteral("~") : QString()) + InputText(input) + name);
 		item->setToolTip(follow_up ? tr("Step %1 (follow-up)").arg(i + 1) : tr("Step %1").arg(i + 1));
 		// A follow-up joins its move with "~" (236A~236A), other steps are separated by arrows.
 		if (follow_up && !parts.isEmpty())
