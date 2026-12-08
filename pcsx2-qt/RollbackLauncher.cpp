@@ -623,13 +623,7 @@ RollbackLauncher::RollbackLauncher()
 	m_challenge_errors->setTextFormat(Qt::PlainText);
 	m_challenge_errors->setWordWrap(true);
 	ch_tools->addWidget(m_challenge_errors, 1);
-	m_portraits_button = new QPushButton(tr("Generate thumbnails"), challenges_page);
-	m_portraits_button->setObjectName(QStringLiteral("Tab"));
-	m_portraits_button->setToolTip(tr("Takes the character pictures from your game: it starts once and goes through every "
-									  "character's mission select screen (a few minutes), then closes by itself."));
-	ch_tools->addWidget(m_portraits_button, 0, Qt::AlignBottom);
 	challenges->addLayout(ch_tools);
-	connect(m_portraits_button, &QPushButton::clicked, this, &RollbackLauncher::makePortraits);
 	connect(m_challenge_list, &QTreeWidget::itemSelectionChanged, this, &RollbackLauncher::onChallengeSelected);
 	connect(m_challenge_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
 		if (item && item->data(0, Qt::UserRole).toInt() >= 0)
@@ -1321,36 +1315,6 @@ void RollbackLauncher::startChallenge(const Challenges::Challenge& challenge, bo
 		Challenges::ClearMode();
 }
 
-void RollbackLauncher::makePortraits()
-{
-	if (QtHost::IsVMValid())
-	{
-		QMessageBox::information(this, windowTitle(), tr("The game is running. Close it first."));
-		return;
-	}
-	const std::string script = Challenges::PortraitScript();
-	if (script.empty() || !boot(std::string(), script.c_str()))
-		return;
-	m_making_portraits = true;
-	// The script ends on the last character: then the game closes by itself.
-	QTimer* poll = new QTimer(this);
-	connect(poll, &QTimer::timeout, this, [this, poll]() {
-		if (!m_making_portraits)
-		{
-			poll->deleteLater();
-			return;
-		}
-		if (QtHost::IsVMValid() && !BootShortcut::IsActive())
-		{
-			m_making_portraits = false;
-			poll->deleteLater();
-			// The last screenshot is written on the GS thread: give it a moment.
-			QTimer::singleShot(1500, this, []() { g_emu_thread->shutdownVM(false); });
-		}
-	});
-	poll->start(500);
-}
-
 void RollbackLauncher::openChallengeEditor()
 {
 	if (!m_challenge_editor)
@@ -1851,8 +1815,7 @@ void RollbackLauncher::onBrowseGame()
 
 void RollbackLauncher::showAgain()
 {
-	// New portraits may have been taken (Generate thumbnails, or a challenge's mission select screen).
-	m_making_portraits = false;
+	// A missing portrait may have been taken on a challenge's mission select screen.
 	ChallengeEditor::ClearPortraits();
 	for (int i = 0; i < m_challenge_list->topLevelItemCount(); i++)
 	{

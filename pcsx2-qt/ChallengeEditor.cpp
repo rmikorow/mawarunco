@@ -228,12 +228,19 @@ QPixmap ChallengeEditor::Portrait(const std::string& character, int size)
 	const QRectF r(0.5, 0.5, px - 1.0, px - 1.0);
 	QPainterPath clip;
 	clip.addRoundedRect(r, px * 0.14, px * 0.14);
-	const QImage shot(QString::fromStdString(Challenges::PortraitFile(character)));
+	// The shipped square picture, else a mission select screenshot taken from the game.
+	QImage shot(QString::fromStdString(Challenges::ShippedPortraitFile(character)));
+	if (shot.isNull())
+		shot = QImage(QString::fromStdString(Challenges::PortraitFile(character)));
 	if (!shot.isNull())
 	{
-		// The face at the top left of the mission select screen (4:3 picture of any size).
-		const int side = std::min(qRound(shot.width() * 0.195), qRound(shot.height() * 0.26));
-		const QImage face = shot.copy(qRound(shot.width() * 0.04), qRound(shot.height() * 0.02), side, side);
+		// A screenshot: the face at the top left of the mission select screen (4:3 picture of any size).
+		QImage face = shot;
+		if (shot.width() != shot.height())
+		{
+			const int side = std::min(qRound(shot.width() * 0.195), qRound(shot.height() * 0.26));
+			face = shot.copy(qRound(shot.width() * 0.04), qRound(shot.height() * 0.02), side, side);
+		}
 		painter.setClipPath(clip);
 		painter.drawImage(r, face);
 		painter.setClipping(false);

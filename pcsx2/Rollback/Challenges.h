@@ -145,12 +145,14 @@ namespace Challenges
 	};
 	const std::vector<MarkerInfo>& Markers();
 
-	/// Character portraits: screenshots of the mission select screen (the portrait is at its left), taken from
-	/// the player's own game and kept in the data folder ("portraits/<character>.png"); never shipped.
+	/// Character portraits: shipped as small square pictures (resources/portraits/<character>.png). Missing ones
+	/// are taken from the mission select screen (the portrait is at its left) into the data folder.
+	std::string ShippedPortraitFile(const std::string& character);
 	std::string PortraitFile(const std::string& character);
 	/// Screenshot of the mission select screen for the character on it. CPU thread, on that screen.
 	void SavePortrait();
-	/// Boot shortcut script that visits every character's mission select screen and saves its portrait.
+	/// Boot shortcut script that visits every character's mission select screen and saves its portrait (makes
+	/// the shipped pictures: -bootshortcut with this script, then crop to resources/portraits).
 	std::string PortraitScript();
 
 	/// Boot shortcut script: main menu -> mission mode -> the character -> its mission select screen.

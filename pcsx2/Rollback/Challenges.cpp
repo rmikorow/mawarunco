@@ -472,6 +472,11 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 	return result;
 }
 
+std::string Challenges::ShippedPortraitFile(const std::string& character)
+{
+	return Path::Combine(Path::Combine(EmuFolders::Resources, "portraits"), character + ".png");
+}
+
 std::string Challenges::PortraitFile(const std::string& character)
 {
 	return Path::Combine(Path::Combine(EmuFolders::DataRoot, "portraits"), character + ".png");
@@ -1922,7 +1927,8 @@ void Challenges::OnInputPolled()
 		{
 			for (const Character& c : s_characters)
 			{
-				if (c.id == chr_id && !FileSystem::FileExists(PortraitFile(c.name).c_str()))
+				if (c.id == chr_id && !FileSystem::FileExists(ShippedPortraitFile(c.name).c_str()) &&
+					!FileSystem::FileExists(PortraitFile(c.name).c_str()))
 					SavePortrait();
 			}
 		}
@@ -2414,8 +2420,39 @@ namespace Challenges
 				line_start = cut + 1;
 			}
 			text(56, 426, 17, cream, desc);
-			const float cell = h * (30.0f / 620.0f);
-			DrawCombo(dl, X(56), Y(500), cell, c.steps, 0, false, X(628), cell * 1.15f);
+			// The combo between the description and the controls line: smaller for a long combo, and cut with
+			// "+N" when even the smallest size does not fit.
+			const float lines = static_cast<float>(1 + std::count(desc.begin(), desc.end(), '\n'));
+			const float top = Y(426.0f + 21.0f * lines + 4.0f);
+			const float room = Y(534.0f) - top;
+			const float left = X(56), right = X(628);
+			float cell = h * (30.0f / 620.0f);
+			const float min_cell = h * (15.0f / 620.0f);
+			auto height = [&](const std::vector<Step>& st, float cl, float max_x) {
+				return static_cast<float>(ComboRows(st, left, max_x, cl)) * cl * 1.15f;
+			};
+			while (cell > min_cell && height(c.steps, cell, right) > room)
+				cell = std::max(min_cell, cell * 0.92f);
+			std::vector<Step> shown = c.steps;
+			float max_x = right;
+			if (height(shown, cell, right) > room)
+			{
+				// Room for "+N" at the end of the last row.
+				max_x = right - cell * 2.6f;
+				const int max_rows = std::max(1, static_cast<int>(room / (cell * 1.15f)));
+				while (shown.size() > 1 && ComboRows(shown, left, max_x, cell) > max_rows)
+					shown.pop_back();
+			}
+			DrawCombo(dl, left, top + cell * 0.575f, cell, shown, 0, false, max_x, cell * 1.15f);
+			if (shown.size() < c.steps.size())
+			{
+				const std::string more = fmt::format("+{}", c.steps.size() - shown.size());
+				const float fs = cell * 0.85f;
+				const int rows = ComboRows(shown, left, max_x, cell);
+				const float cy = top + cell * 0.575f + static_cast<float>(rows - 1) * cell * 1.15f;
+				const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, more.c_str());
+				dl->AddText(font, fs, ImVec2(right - ts.x, cy - ts.y * 0.5f), gold, more.c_str());
+			}
 		}
 		text(56, 538, 14, grey, "UP / DOWN  choose      CIRCLE  start      CROSS  back");
 	}
