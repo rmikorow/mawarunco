@@ -607,6 +607,8 @@ void ChallengeEditor::fillPalette()
 	// Follow-ups have no tab: they are chosen when their move is added (addMove). A follow-up ID without "after"
 	// in the table goes with the specials.
 	auto palette_group = [](const Challenges::MoveEntry& m) {
+		if (m.name == "Holy Grail")
+			return std::string_view("SUPERS"); // Gilgamesh's has an ID among the specials (170)
 		const std::string_view group = GroupOf(m.id);
 		return (group == "FOLLOW-UPS") ? std::string_view("SPECIALS") : group;
 	};

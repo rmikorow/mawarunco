@@ -76,7 +76,7 @@ characters:
     - {id: 192, input: 236236A, note: super}
     - {id: 195, input: 236236B, status: unsure}
     - {id: 196, input: j.236236B, note: super}
-    - {id: 197, input: 236236C, status: unsure}
+    - {id: 197, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Shirou:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}
@@ -100,6 +100,7 @@ characters:
     - {id: 168, input: 623C}
     - {id: 192, input: 236236A}
     - {id: 193, input: 236236B}
+    - {id: 196, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Archer:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -153,6 +154,7 @@ characters:
     - {id: 195, input: j.236236A}
     - {id: 202, input: j.236236B}
     - {id: 198, input: 236236B}
+    - {id: 199, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
     - {id: 160, input: 236A}
     - {id: 161, input: 236B}
     - {id: 162, input: 236C}
@@ -228,6 +230,7 @@ characters:
     - {id: 175, input: 646B}
     - {id: 178, input: 646C}
     - {id: 192, input: 236236A}
+    - {id: 197, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Rider:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -259,6 +262,7 @@ characters:
     - {id: 177, input: 22C}
     - {id: 192, input: 236236A}
     - {id: 193, input: 236236B}
+    - {id: 194, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
     - {id: 256, input: A, after: 160, note: "after 236A"}
     - {id: 259, input: B, after: 160, note: "after 236A"}
     - {id: 262, input: C, after: 160, note: "after 236A"}
@@ -288,6 +292,7 @@ characters:
     - {id: 237, input: 63214789B}
     - {id: 240, input: 63214789C}
     - {id: 169, input: 22C}
+    - {id: 196, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Gilgamesh:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}
@@ -310,6 +315,7 @@ characters:
     - {id: 164, input: 623B}
     - {id: 165, input: 623C}
     - {id: 192, input: 236236A}
+    - {id: 170, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Kirei:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}
@@ -362,6 +368,7 @@ characters:
     - {id: 165, input: 214C}
     - {id: 192, input: 236236A}
     - {id: 195, input: 236236B}
+    - {id: 200, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Bazett:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -409,6 +416,7 @@ characters:
     - {id: 171, input: 623C}
     - {id: 192, input: 236236A}
     - {id: 194, input: 236236B}
+    - {id: 197, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Leysritt:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -436,6 +444,7 @@ characters:
     - {id: 171, input: 421C}
     - {id: 192, input: 236236A}
     - {id: 197, input: 236236B}
+    - {id: 198, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Sakura:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B, note: "6B and 5B are the same move"}
@@ -459,6 +468,7 @@ characters:
     - {id: 168, input: 214C}
     - {id: 192, input: 236236A}
     - {id: 195, input: 236236B}
+    - {id: 196, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
   Saber Alter:
     - {id: 144, input: 5A}
     - {id: 145, input: 5B}
@@ -484,3 +494,4 @@ characters:
     - {id: 192, input: 236236A}
     - {id: 193, input: 236236B}
     - {id: 197, input: 236236B, note: "2nd hit (236236B again)"}
+    - {id: 194, input: 236236C, name: Holy Grail, note: "Holy Grail super: take the Holy Grail, activate it (abc) at 300% meter"}
