@@ -82,6 +82,8 @@ private Q_SLOTS:
 	void onStartChallenge();
 	/// Opens the selected challenge in the editor, or a new one when none is selected.
 	void openChallengeEditor();
+	/// Generate thumbnails: boots the game through every character's mission select screen.
+	void makePortraits();
 	/// Starts a challenge in the game (challenge mode on the mission select screen); demo: plays its demo.
 	void startChallenge(const Challenges::Challenge& challenge, bool demo, bool button_test = false);
 
@@ -166,6 +168,9 @@ private:
 	// Challenges page: custom combo missions from the challenges folder.
 	QTreeWidget* m_challenge_list = nullptr;
 	QLabel* m_challenge_info = nullptr;
+	QLabel* m_challenge_portrait = nullptr;
+	QPushButton* m_portraits_button = nullptr;
+	bool m_making_portraits = false; // the game runs the portrait script (Generate thumbnails)
 	QLabel* m_challenge_errors = nullptr;
 	QPushButton* m_challenge_start = nullptr;
 	QPushButton* m_challenge_edit = nullptr;

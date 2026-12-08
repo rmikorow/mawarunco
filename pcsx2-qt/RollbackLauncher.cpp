@@ -11,6 +11,7 @@
 #include "pcsx2/Config.h"
 #include "pcsx2/Host.h"
 #include "pcsx2/Rollback/BootShortcut.h"
+#include "pcsx2/Rollback/Challenges.h"
 #include "pcsx2/Rollback/BugReport.h"
 #include "pcsx2/Rollback/FucButtons.h"
 #include "pcsx2/Rollback/FucNames.h"
@@ -577,14 +578,22 @@ RollbackLauncher::RollbackLauncher()
 	m_challenge_list->setHeaderHidden(true);
 	m_challenge_list->setMinimumWidth(230);
 	m_challenge_list->setMaximumWidth(280);
+	m_challenge_list->setIconSize(QSize(28, 28));
 	ch_body->addWidget(m_challenge_list);
 	QVBoxLayout* ch_right = new QVBoxLayout();
+	QHBoxLayout* ch_info_row = new QHBoxLayout();
+	ch_info_row->setSpacing(14);
+	m_challenge_portrait = new QLabel(challenges_page);
+	m_challenge_portrait->setFixedSize(72, 72);
+	m_challenge_portrait->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+	ch_info_row->addWidget(m_challenge_portrait, 0, Qt::AlignTop);
 	m_challenge_info = new QLabel(challenges_page);
 	m_challenge_info->setWordWrap(true);
 	m_challenge_info->setTextFormat(Qt::RichText);
 	m_challenge_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 	m_challenge_info->setMinimumHeight(160);
-	ch_right->addWidget(m_challenge_info, 1);
+	ch_info_row->addWidget(m_challenge_info, 1);
+	ch_right->addLayout(ch_info_row, 1);
 	m_challenge_start = make_action(tr("START CHALLENGE"));
 	m_challenge_start->setEnabled(false);
 	ch_right->addWidget(m_challenge_start);
@@ -614,7 +623,13 @@ RollbackLauncher::RollbackLauncher()
 	m_challenge_errors->setTextFormat(Qt::PlainText);
 	m_challenge_errors->setWordWrap(true);
 	ch_tools->addWidget(m_challenge_errors, 1);
+	m_portraits_button = new QPushButton(tr("Generate thumbnails"), challenges_page);
+	m_portraits_button->setObjectName(QStringLiteral("Tab"));
+	m_portraits_button->setToolTip(tr("Takes the character pictures from your game: it starts once and goes through every "
+									  "character's mission select screen (a few minutes), then closes by itself."));
+	ch_tools->addWidget(m_portraits_button, 0, Qt::AlignBottom);
 	challenges->addLayout(ch_tools);
+	connect(m_portraits_button, &QPushButton::clicked, this, &RollbackLauncher::makePortraits);
 	connect(m_challenge_list, &QTreeWidget::itemSelectionChanged, this, &RollbackLauncher::onChallengeSelected);
 	connect(m_challenge_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
 		if (item && item->data(0, Qt::UserRole).toInt() >= 0)
@@ -1172,6 +1187,7 @@ void RollbackLauncher::reloadChallenges()
 			if (!parent)
 			{
 				parent = new QTreeWidgetItem(m_challenge_list, {QString::fromUtf8(chr.name)});
+				parent->setIcon(0, QIcon(ChallengeEditor::Portrait(chr.name, 28)));
 				parent->setData(0, Qt::UserRole, -1);
 				parent->setFlags(Qt::ItemIsEnabled);
 				parent->setExpanded(true);
@@ -1206,11 +1222,13 @@ void RollbackLauncher::onChallengeSelected()
 	if (index < 0 || index >= static_cast<int>(m_challenges.size()))
 	{
 		m_challenge_info->setText(QString());
+		m_challenge_portrait->clear();
 		m_challenge_start->setEnabled(false);
 		m_challenge_demo->setEnabled(false);
 		return;
 	}
 	const Challenges::Challenge& c = m_challenges[static_cast<size_t>(index)];
+	m_challenge_portrait->setPixmap(ChallengeEditor::Portrait(c.character, 72));
 	QStringList steps;
 	for (const Challenges::Step& st : c.steps)
 	{
@@ -1281,6 +1299,36 @@ void RollbackLauncher::startChallenge(const Challenges::Challenge& challenge, bo
 		Challenges::ClearMode();
 }
 
+void RollbackLauncher::makePortraits()
+{
+	if (QtHost::IsVMValid())
+	{
+		QMessageBox::information(this, windowTitle(), tr("The game is running. Close it first."));
+		return;
+	}
+	const std::string script = Challenges::PortraitScript();
+	if (script.empty() || !boot(std::string(), script.c_str()))
+		return;
+	m_making_portraits = true;
+	// The script ends on the last character: then the game closes by itself.
+	QTimer* poll = new QTimer(this);
+	connect(poll, &QTimer::timeout, this, [this, poll]() {
+		if (!m_making_portraits)
+		{
+			poll->deleteLater();
+			return;
+		}
+		if (QtHost::IsVMValid() && !BootShortcut::IsActive())
+		{
+			m_making_portraits = false;
+			poll->deleteLater();
+			// The last screenshot is written on the GS thread: give it a moment.
+			QTimer::singleShot(1500, this, []() { g_emu_thread->shutdownVM(false); });
+		}
+	});
+	poll->start(500);
+}
+
 void RollbackLauncher::openChallengeEditor()
 {
 	if (!m_challenge_editor)
@@ -1301,6 +1349,7 @@ void RollbackLauncher::openChallengeEditor()
 	else
 		m_challenge_editor->newChallenge(sel.isEmpty() ? std::string(Challenges::Characters().front().name) :
 														 sel.first()->text(0).toStdString()); // a character's row
+	m_challenge_editor->refreshPortraits();
 	// Maximized: the move lists and the combo get the whole screen.
 	m_challenge_editor->showMaximized();
 	m_challenge_editor->raise();
@@ -1779,6 +1828,14 @@ void RollbackLauncher::onBrowseGame()
 
 void RollbackLauncher::showAgain()
 {
+	// New portraits may have been taken (Generate thumbnails, or a challenge's mission select screen).
+	m_making_portraits = false;
+	ChallengeEditor::ClearPortraits();
+	for (int i = 0; i < m_challenge_list->topLevelItemCount(); i++)
+	{
+		QTreeWidgetItem* item = m_challenge_list->topLevelItem(i);
+		item->setIcon(0, QIcon(ChallengeEditor::Portrait(item->text(0).toStdString(), 28)));
+	}
 	// The game has ended (or did not start): an own room is no longer open.
 	closeOwnRoom();
 	refreshStatus();

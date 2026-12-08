@@ -17,7 +17,10 @@
 #include <QtGui/QKeySequence>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
+#include <QtGui/QImage>
+#include <QtGui/QPainterPath>
 #include <QtGui/QPixmap>
+#include <QtCore/QHash>
 #include <QtGui/QShortcut>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
@@ -207,6 +210,67 @@ namespace
 	};
 } // namespace
 
+static QHash<QString, QPixmap> s_portraits; // UI thread: "<character>/<size>"
+
+QPixmap ChallengeEditor::Portrait(const std::string& character, int size)
+{
+	const QString key = QStringLiteral("%1/%2").arg(QString::fromStdString(character)).arg(size);
+	if (const auto it = s_portraits.constFind(key); it != s_portraits.constEnd())
+		return *it;
+	const qreal dpr = qApp->devicePixelRatio();
+	const int px = qRound(size * dpr);
+	QPixmap out(px, px);
+	out.fill(Qt::transparent);
+	QPainter painter(&out);
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setRenderHint(QPainter::SmoothPixmapTransform);
+	const QRectF r(0.5, 0.5, px - 1.0, px - 1.0);
+	QPainterPath clip;
+	clip.addRoundedRect(r, px * 0.14, px * 0.14);
+	const QImage shot(QString::fromStdString(Challenges::PortraitFile(character)));
+	if (!shot.isNull())
+	{
+		// The face at the top left of the mission select screen (4:3 picture of any size).
+		const int side = std::min(qRound(shot.width() * 0.195), qRound(shot.height() * 0.26));
+		const QImage face = shot.copy(qRound(shot.width() * 0.04), qRound(shot.height() * 0.02), side, side);
+		painter.setClipPath(clip);
+		painter.drawImage(r, face);
+		painter.setClipping(false);
+	}
+	else
+	{
+		// No screenshot yet: the initials (two letters; "Saber Alter" -> SA).
+		const QString name = QString::fromStdString(character);
+		const QStringList words = name.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+		const QString initials = (words.size() > 1 ? QString(words[0][0]) + words[1][0] : name.left(2)).toUpper();
+		painter.fillPath(clip, QColor(0x3a, 0x1a, 0x26));
+		QFont font = painter.font();
+		font.setPixelSize(std::max(8, px * 2 / 5));
+		font.setBold(true);
+		painter.setFont(font);
+		painter.setPen(QColor(0xe9, 0xe2, 0xd6));
+		painter.drawText(r, Qt::AlignCenter, initials);
+	}
+	painter.setPen(QPen(QColor(0xc8, 0xa2, 0x4a), std::max(1.0, dpr)));
+	painter.drawPath(clip);
+	painter.end();
+	out.setDevicePixelRatio(dpr);
+	s_portraits.insert(key, out);
+	return out;
+}
+
+void ChallengeEditor::ClearPortraits()
+{
+	s_portraits.clear();
+}
+
+void ChallengeEditor::refreshPortraits()
+{
+	m_character->setIconSize(QSize(24, 24));
+	for (int i = 0; i < m_character->count(); i++)
+		m_character->setItemIcon(i, QIcon(Portrait(m_character->itemText(i).toStdString(), 24)));
+}
+
 bool ChallengeEditor::PictureNotation()
 {
 	return Host::GetBaseBoolSettingValue("Launcher", "ChallengePictures", true);
@@ -278,6 +342,7 @@ ChallengeEditor::ChallengeEditor(QWidget* parent)
 	m_character = new QComboBox(this);
 	for (const Challenges::Character& c : Challenges::Characters())
 		m_character->addItem(QString::fromUtf8(c.name));
+	refreshPortraits();
 	head->addWidget(m_character, 0, 1);
 	head->addWidget(new QLabel(tr("Challenge"), this), 0, 2);
 	m_existing = new QComboBox(this);

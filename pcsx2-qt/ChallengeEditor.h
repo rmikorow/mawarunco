@@ -5,6 +5,7 @@
 
 #include "pcsx2/Rollback/Challenges.h"
 
+#include <QtGui/QPixmap>
 #include <QtWidgets/QDialog>
 
 #include <string>
@@ -32,6 +33,14 @@ public:
 	void openChallenge(const Challenges::Challenge& challenge);
 	/// Starts a new, empty challenge for the character.
 	void newChallenge(const std::string& character);
+
+	/// Portrait of a character (cut from its mission select screenshot, see Challenges::PortraitFile), size x
+	/// size; its initials on a badge while there is none.
+	static QPixmap Portrait(const std::string& character, int size);
+	/// Forgets the loaded portraits (after new screenshots).
+	static void ClearPortraits();
+	/// Character list icons from the current portraits.
+	void refreshPortraits();
 
 	/// Notation for display, as the user chose (setting "ChallengePictures"): arrows or numpad notation.
 	static QString InputText(const std::string& input);

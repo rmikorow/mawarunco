@@ -14,6 +14,7 @@
 #include "GS/GS.h"
 #include "ImGui/ImGuiManager.h"
 #include "Memory.h"
+#include "MTGS.h"
 
 #include "common/Console.h"
 #include "common/Error.h"
@@ -469,6 +470,36 @@ std::vector<Challenges::Challenge> Challenges::LoadFolder(const std::string& fol
 	}
 	MarkFollowUps(result);
 	return result;
+}
+
+std::string Challenges::PortraitFile(const std::string& character)
+{
+	return Path::Combine(Path::Combine(EmuFolders::DataRoot, "portraits"), character + ".png");
+}
+
+void Challenges::SavePortrait()
+{
+	const u32 chr_id = memRead32(CHARACTER);
+	for (const Character& c : s_characters)
+	{
+		if (c.id != chr_id)
+			continue;
+		std::string path = PortraitFile(c.name);
+		FileSystem::EnsureDirectoryExists(std::string(Path::GetDirectory(path)).c_str(), true);
+		Console.WriteLn(fmt::format("Challenge: portrait of {}", c.name));
+		MTGS::RunOnGSThread([path = std::move(path)]() { GSQueueSnapshot(path, 0); });
+		return;
+	}
+}
+
+std::string Challenges::PortraitScript()
+{
+	// Saber's mission select screen, then the next character (right) until every one came by (right goes
+	// through the 17 characters in turn, measured 2026-12-08).
+	std::string s = BootScript(s_characters.front().name);
+	for (size_t i = 0; i + 1 < s_characters.size(); i++)
+		s += " w120 portrait RIGHT w60";
+	return s + " w120 portrait";
 }
 
 std::string Challenges::BootScript(const std::string& character, int menu_downs)
@@ -1881,6 +1912,21 @@ void Challenges::OnInputPolled()
 
 	// Challenges of the character on screen.
 	const u32 chr_id = memRead32(CHARACTER);
+	{
+		// The portrait of this character, if the player has none yet: once the screen has settled.
+		static u32 s_portrait_chr = 0xffffffffu;
+		static u32 s_portrait_frames = 0;
+		s_portrait_frames = (chr_id == s_portrait_chr) ? s_portrait_frames + 1 : 0;
+		s_portrait_chr = chr_id;
+		if (s_portrait_frames == 90)
+		{
+			for (const Character& c : s_characters)
+			{
+				if (c.id == chr_id && !FileSystem::FileExists(PortraitFile(c.name).c_str()))
+					SavePortrait();
+			}
+		}
+	}
 	std::optional<Challenge> chosen;
 	bool up = false, down = false, start = false;
 	const Rollback::PadInput real = Rollback::CaptureLocalInput(0);

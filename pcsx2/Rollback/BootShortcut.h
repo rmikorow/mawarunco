@@ -25,6 +25,7 @@ class Error;
 //   2.<BTN>...           same on port 2
 //   poke8|poke16|poke32:<addr>=<value>   write EE memory (hex), e.g. poke8:3a1b20=ff
 //   shot                 screenshot to logs/bootshortcut (diagnostics)
+//   portrait             mission select screen: saves the character's portrait (Challenges::SavePortrait)
 //   dumpram              write EE RAM to logs/bootshortcut (diagnostics)
 //   name=<NAME>          local player name; writes the HUD name patch for P1 when reached (tests)
 //   name2=<NAME>         player 2 name for the next name= step (tests)

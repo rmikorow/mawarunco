@@ -145,6 +145,14 @@ namespace Challenges
 	};
 	const std::vector<MarkerInfo>& Markers();
 
+	/// Character portraits: screenshots of the mission select screen (the portrait is at its left), taken from
+	/// the player's own game and kept in the data folder ("portraits/<character>.png"); never shipped.
+	std::string PortraitFile(const std::string& character);
+	/// Screenshot of the mission select screen for the character on it. CPU thread, on that screen.
+	void SavePortrait();
+	/// Boot shortcut script that visits every character's mission select screen and saves its portrait.
+	std::string PortraitScript();
+
 	/// Boot shortcut script: main menu -> mission mode -> the character -> its mission select screen.
 	std::string BootScript(const std::string& character, int menu_downs = 7);
 	/// Move log: every attack press of player 1 with its inputs and the move IDs that hit, to logs/movelog.txt

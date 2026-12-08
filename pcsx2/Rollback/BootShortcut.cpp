@@ -60,6 +60,7 @@ namespace BootShortcut
 		PosReset,
 		StateMark,
 		StateReset,
+		Portrait,
 	};
 
 	struct Step
@@ -216,6 +217,10 @@ bool BootShortcut::Parse(std::string_view text, Script* out, Error* error)
 		else if (token == "shot")
 		{
 			step.kind = StepKind::Shot;
+		}
+		else if (token == "portrait")
+		{
+			step.kind = StepKind::Portrait;
 		}
 		else if (token == "posmark" || token == "posreset")
 		{
@@ -715,6 +720,12 @@ void BootShortcut::OnInputPolled()
 		if (step.kind == StepKind::Shot)
 		{
 			Screenshot();
+			s_step++;
+			continue;
+		}
+		if (step.kind == StepKind::Portrait)
+		{
+			Challenges::SavePortrait();
 			s_step++;
 			continue;
 		}

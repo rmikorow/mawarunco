@@ -128,3 +128,6 @@ CMakeSettings.json
 
 # Rollback fork: challenges copied into the dev build (source: tools/rollback/package/challenges)
 /bin/challenges/
+
+# Character portraits taken from the player's own game (Generate thumbnails): never in the repo
+/bin/portraits/
